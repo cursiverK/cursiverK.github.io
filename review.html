@@ -37,7 +37,12 @@ header p{margin:0;color:var(--mute);font-size:13px}
 .row{display:flex;gap:8px;flex-wrap:wrap}
 .row input{flex:1 1 140px;min-width:0;padding:9px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:inherit}
 .row input.title{flex:3 1 240px}
-.row input:focus{outline:2px solid var(--accent);outline-offset:0}
+.row input:focus,.row select:focus{outline:2px solid var(--accent);outline-offset:0}
+.row select{flex:1 1 160px;min-width:0;padding:9px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:inherit}
+.row select:disabled{opacity:.45}
+.acc{font-weight:600}
+.acc.hi{color:var(--ok)}.acc.lo{color:var(--bad)}
+.stat{font-size:13px;color:var(--mute);margin:0 0 10px}
 button{font:inherit;cursor:pointer;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:8px 12px}
 button.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:600}
 button:hover{filter:brightness(.97)}
@@ -50,6 +55,10 @@ button:hover{filter:brightness(.97)}
 <input id="fSubject" list="subjects" placeholder="科目 (任意)">
 <datalist id="subjects"></datalist>
 <input id="fDate" type="date" aria-label="学習日">
+</div>
+<div class="row" style="margin-top:8px">
+<select id="fKind" aria-label="種類"><option value="g">問題(正誤を記録する)</option><option value="n">ページ・範囲(正誤なし)</option></select>
+<select id="fResult" aria-label="今日の結果"><option value="">今日の結果: 未記録</option><option value="ok">今日の結果: 正解 ○</option><option value="ng">今日の結果: 不正解 ×</option></select>
 <button class="primary" type="submit">追加</button>
 </div>
 <p class="hint">学習日を過去にすれば、あとから記録しても大丈夫です。</p>
@@ -112,19 +121,26 @@ function saveLocal(){try{localStorage.setItem(LS,JSON.stringify(Object.values(it
 function save(it){items[it.id]=it;saveLocal();if(db){db.doc(base+'/'+it.id).set(it).catch(()=>{})}}
 function remove(id){delete items[id];saveLocal();if(db){db.doc(base+'/'+id).delete().catch(()=>{})}}
 
-function addItem(title,subject,date){
+function addItem(title,subject,date,graded,initial){
   const id='i'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
-  save({id,title,subject,created:date,last:date,stage:0,due:addDays(date,INTERVALS[0]),mastered:false,log:[]});
+  const log=(graded&&initial)?[{d:date,r:'init',c:initial==='ok'}]:[];
+  save({id,title,subject,graded:!!graded,created:date,last:date,stage:0,due:addDays(date,INTERVALS[0]),mastered:false,log});
+}
+function acc(it){
+  const g=it.log.filter(l=>typeof l.c==='boolean');
+  return g.length?{ok:g.filter(l=>l.c).length,n:g.length}:null;
 }
 function nextFor(it,r){
   const t=today();
   if(r==='good'){const s=it.stage+1;return s>=INTERVALS.length?{stage:s,mastered:true,due:null}:{stage:s,mastered:false,due:addDays(t,INTERVALS[s])}}
+  if(r==='near'){const s=Math.max(0,it.stage-1);return {stage:s,mastered:false,due:addDays(t,Math.max(1,Math.round(INTERVALS[s]/2)))}}
   if(r==='soso'){return {stage:it.stage,mastered:false,due:addDays(t,Math.max(1,Math.round(INTERVALS[it.stage]/2)))}}
   return {stage:0,mastered:false,due:addDays(t,1)};
 }
 function review(id,r){
   const it=items[id];if(!it)return;const n=nextFor(it,r);
-  save({...it,...n,last:today(),log:[...it.log,{d:today(),r}]});
+  const e={d:today(),r};if(it.graded)e.c=(r!=='bad'&&r!=='near');
+  save({...it,...n,last:today(),log:[...it.log,e]});
 }
 function retention(it){
   const planned=Math.max(1,diff(it.due,it.last));const el=Math.max(0,diff(today(),it.last));
@@ -134,17 +150,21 @@ const dueList=()=>Object.values(items).filter(i=>!i.mastered&&i.due<=today()).so
 const planList=()=>Object.values(items).filter(i=>!i.mastered&&i.due>today()).sort((a,b)=>a.due.localeCompare(b.due));
 
 function lab(n){return n+'日後'}
+function accSpan(a){const p=a.ok/a.n;return h('span',{class:'acc '+(p>=.7?'hi':p<.5?'lo':'')},'正答 '+a.ok+'/'+a.n)}
+const LABELS={plain:{good:'覚えてた',soso:'あやしい',bad:'忘れた'},graded:{good:'正解',soso:'迷ったが正解',near:'惜しい不正解',bad:'不正解'}};
 function card(it){
   const od=diff(today(),it.due),R=retention(it),pct=Math.round(R*100);
   const col=R>=.8?'var(--ok)':R>=.6?'var(--warn)':'var(--bad)';
   const meta=h('div',{class:'meta'});
   if(it.subject)meta.append(h('span',{class:'chip'},it.subject));
   meta.append(h('span',null,'学習日 '+fmt(it.created)),h('span',null,'復習'+(it.stage+1)+'回目'));
+  const a=acc(it);if(a)meta.append(accSpan(a));
   if(od>0)meta.append(h('span',{class:'late'},od+'日超過'));
   const bar=h('div',{class:'bar'},h('i',{style:'width:'+pct+'%;background:'+col}));
   const btn=(r,label,cls)=>{const n=nextFor(it,r);const hint=n.mastered?'定着!':lab(diff(n.due,today()));return h('button',{class:cls,'data-act':'rev','data-r':r,'data-id':it.id},h('b',null,label),h('small',null,'次は'+hint))};
+  const L=it.graded?LABELS.graded:LABELS.plain;
   return h('div',{class:'card'},h('div',{class:'t'},it.title),meta,bar,h('div',{class:'rlabel'},'想起率の目安 約'+pct+'%'),
-    h('div',{class:'acts'},btn('good','覚えてた','good'),btn('soso','あやしい',''),btn('bad','忘れた','bad')));
+    h('div',{class:'acts'},btn('good',L.good,'good'),btn('soso',L.soso,''),it.graded?btn('near',L.near,''):null,btn('bad',L.bad,'bad')));
 }
 function renderToday(v){
   const l=dueList();
@@ -160,10 +180,12 @@ function renderPlan(v){
 function renderAll(v){
   const l=Object.values(items).sort((a,b)=>b.created.localeCompare(a.created));
   if(!l.length){v.append(h('div',{class:'empty'},'記録はまだありません'));return}
+  let ok=0,n=0;l.forEach(i=>{const a=acc(i);if(a){ok+=a.ok;n+=a.n}});
+  if(n)v.append(h('p',{class:'stat'},'問題の通算正答率: '+Math.round(ok/n*100)+'% ('+ok+'/'+n+')'));
   l.forEach(i=>{
-    const st=i.mastered?'定着済み':'次回 '+fmt(i.due);
+    const st=i.mastered?'定着済み':'次回 '+fmt(i.due);const a=acc(i);
     v.append(h('div',{class:'line'},
-      h('div',null,h('div',{class:'t'},i.title),h('div',{class:'meta'},i.subject?h('span',{class:'chip'},i.subject):null,'学習日 '+fmt(i.created),st)),
+      h('div',null,h('div',{class:'t'},i.title),h('div',{class:'meta'},i.subject?h('span',{class:'chip'},i.subject):null,i.graded?'問題':'ページ','学習日 '+fmt(i.created),st,a?accSpan(a):null)),
       h('button',{class:'del'+(armed===i.id?' armed':''),'data-act':'del','data-id':i.id},armed===i.id?'本当に削除':'削除')));
   });
 }
@@ -190,10 +212,14 @@ document.getElementById('view').addEventListener('click',e=>{
   else if(b.dataset.act==='del'){if(armed===id){armed=null;remove(id)}else armed=id;render()}
 });
 const fDate=document.getElementById('fDate');fDate.value=today();
+const fKind=document.getElementById('fKind'),fResult=document.getElementById('fResult');
+fKind.addEventListener('change',()=>{const g=fKind.value==='g';fResult.disabled=!g;if(!g)fResult.value=''});
 document.getElementById('addForm').addEventListener('submit',e=>{
   e.preventDefault();
   const t=document.getElementById('fTitle').value.trim();if(!t)return;
-  addItem(t,document.getElementById('fSubject').value.trim(),fDate.value||today());
+  const graded=fKind.value==='g';
+  addItem(t,document.getElementById('fSubject').value.trim(),fDate.value||today(),graded,graded?fResult.value:'');
+  fResult.value='';
   document.getElementById('fTitle').value='';document.getElementById('fTitle').focus();
   tab='plan';render();
 });
