@@ -451,7 +451,7 @@ var BOOKS = [
     try{
       localStorage.setItem(KEY, JSON.stringify({deck:deck, src:srcLabel, sample:isSample,
         settings:{from:$('#from').value, to:$('#to').value, shuffle:$('#shuffle').checked,
-          tts:$('#tts').checked, rate:$('#rate').value, voice:$('#voice').value, loose:$('#looseAccent').checked}}));
+          tts:$('#tts').checked, rate:$('#rate').value, voice:$('#voice').value, voiceUser:voiceUser, loose:$('#looseAccent').checked}}));
     }catch(e){}
   }
   function restore(){
@@ -465,7 +465,8 @@ var BOOKS = [
         $('#tts').checked = o.settings.tts !== false;
         if(o.settings.rate) $('#rate').value = o.settings.rate;
         $('#looseAccent').checked = !!o.settings.loose;
-        savedVoice = o.settings.voice || '';
+        voiceUser = !!o.settings.voiceUser;
+        savedVoice = voiceUser ? (o.settings.voice || '') : '';
       }
       return true;
     }catch(e){ return false; }
@@ -760,32 +761,66 @@ var BOOKS = [
     show('result');
   }
 
-  /* ---------- speech (the device's own voices) ---------- */
+    /* ---------- speech (the device's own voices) ---------- */
   var TTS_OK = 'speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined';
-  var voices = [], savedVoice = '';
+  var voices = [], savedVoice = '', voiceUser = false, lastSpoken = {text:'', at:0}, speakSeq = 0;
   function langOf(v){ return String(v.lang || '').replace('_', '-'); }
+  function isAudrey(v){ return /audrey/i.test(v.name || '') || /audrey/i.test(v.voiceURI || ''); }
+  function voiceNote(total){
+    var el = $('#voiceNote'); if(!el) return;
+    var name = $('#voice').value;
+    if(!voices.length){
+      el.textContent = 'フランス語の声が見つかりません。（このブラウザから見える声: ' + total + '件）端末にフランス語の声を入れると使えます。';
+    }else if(voices.some(isAudrey)){
+      el.textContent = '使う声: ' + name + '（Audrey が使えます）';
+    }else{
+      el.textContent = '使う声: ' + name + '。このブラウザからは Audrey が見えていません。（見えるフランス語の声: ' + voices.length + '件）';
+    }
+  }
   function loadVoices(){
     if(!TTS_OK) return;
-    voices = speechSynthesis.getVoices().filter(function(v){ return /^fr/i.test(v.lang); });
-    var sel = $('#voice'), cur = sel.value || savedVoice;
+    var all = speechSynthesis.getVoices() || [];
+    var seen = {};
+    voices = all.filter(function(v){ return /^fr/i.test(v.lang || '') || isAudrey(v); }).filter(function(v){
+      /* the same voice is sometimes listed twice: keep one */
+      var k = (v.name || '') + '|' + langOf(v);
+      if(seen[k]) return false;
+      seen[k] = true;
+      return true;
+    });
+    var sel = $('#voice'), cur = voiceUser ? (sel.value || savedVoice) : '';
     sel.innerHTML = voices.map(function(v){ return '<option value="'+esc(v.name)+'">'+esc(v.name)+' ('+esc(langOf(v))+')</option>'; }).join('');
     $('#voiceRow').hidden = !voices.length;
-    if(!voices.length) return;
-    var pick = voices.filter(function(v){ return v.name === cur; })[0]
-      || voices.filter(function(v){ return /^audrey/i.test(v.name); }).sort(function(a, b){ return a.name.length - b.name.length; })[0]
-      || voices.filter(function(v){ return langOf(v) === 'fr-FR'; })[0] || voices[0];
-    sel.value = pick.name;
+    if(voices.length){
+      var pick = voices.filter(function(v){ return v.name === cur; })[0]
+        || voices.filter(isAudrey).sort(function(a, b){ return a.name.length - b.name.length; })[0]
+        || voices.filter(function(v){ return langOf(v) === 'fr-FR'; })[0] || voices[0];
+      sel.value = pick.name;
+    }
+    voiceNote(all.length);
+  }
+  function say(text, withVoice, seq){
+    var u = new SpeechSynthesisUtterance(text);
+    var v = withVoice ? voices.filter(function(x){ return x.name === $('#voice').value; })[0] : null;
+    if(v){ u.voice = v; u.lang = v.lang; } else u.lang = 'fr-FR';
+    u.rate = parseFloat($('#rate').value) || 0.9;
+    u.onerror = function(e){
+      /* if the chosen voice cannot play, try once more with the default French voice */
+      if(!withVoice || seq !== speakSeq) return;
+      if(e && /canceled|interrupted/.test(e.error || '')) return;
+      try{ say(text, false, seq); }catch(x){}
+    };
+    speechSynthesis.speak(u);
   }
   function speak(text, force){
     if(!TTS_OK || (!force && !$('#tts').checked)) return;
+    var t = bare(text), now = Date.now();
+    /* the same word asked twice within a moment plays once */
+    if(!force && t === lastSpoken.text && now - lastSpoken.at < 1500) return;
+    lastSpoken = {text:t, at:now};
     try{
-      speechSynthesis.cancel();
-      var u = new SpeechSynthesisUtterance(bare(text));
-      var name = $('#voice').value;
-      var v = voices.filter(function(x){ return x.name === name; })[0];
-      if(v){ u.voice = v; u.lang = v.lang; } else u.lang = 'fr-FR';
-      u.rate = parseFloat($('#rate').value) || 0.9;
-      speechSynthesis.speak(u);
+      if(speechSynthesis.speaking || speechSynthesis.pending) speechSynthesis.cancel();
+      say(t, true, ++speakSeq);
     }catch(e){}
   }
   function initVoices(){
@@ -793,10 +828,20 @@ var BOOKS = [
     loadVoices();
     if(speechSynthesis.addEventListener) speechSynthesis.addEventListener('voiceschanged', loadVoices);
     else speechSynthesis.onvoiceschanged = loadVoices;
+    /* some browsers fill the voice list late and never announce it */
+    var tries = 0, timer = setInterval(function(){
+      tries++;
+      if(!voices.length) loadVoices();
+      if(voices.length || tries >= 10) clearInterval(timer);
+    }, 500);
   }
   $('#tts').addEventListener('change', save);
   $('#rate').addEventListener('change', function(){ save(); speak('bonjour', true); });
-  $('#voice').addEventListener('change', function(){ save(); speak('bonjour', true); });
+  $('#voice').addEventListener('change', function(){
+    voiceUser = true; save();
+    voiceNote((speechSynthesis.getVoices() || []).length);
+    speak('bonjour', true);
+  });
   $('#speakFlash').addEventListener('click', function(){ if(session) speak(session.items[session.i].en, true); });
 
   /* ---------- Google Apps Script web apps (BOOKS) ---------- */
