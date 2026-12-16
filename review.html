@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>復習リマインダー</title>
+<meta name="claude:search" content="学習した問題や教科書のページを記録し、忘却曲線に基づく間隔(1・3・7・14・30・60・120日後)で「今日復習すべきもの」を知らせる学習管理アプリ。記録を追加し、復習結果(覚えてた・あやしい・忘れた)を選ぶと次回の復習日が自動で決まる。スペースドリピティション、間隔反復、復習スケジューラとも呼ばれる。">
+<style>
+:root{--bg:#f6f5f1;--card:#fff;--ink:#1f2328;--mute:#6b7280;--line:#e4e1d8;--accent:#2f6f5e;--accent-ink:#fff;--warn:#b4531a;--warn-bg:#fdf0e6;--ok:#2f6f5e;--bad:#b3261e;--chip:#eef3f0}
+@media (prefers-color-scheme:dark){:root{--bg:#16181a;--card:#1f2224;--ink:#e8e8e6;--mute:#9aa0a6;--line:#31353a;--accent:#5fb69d;--accent-ink:#0f1a16;--warn:#f0a468;--warn-bg:#2a2018;--ok:#5fb69d;--bad:#f2867f;--chip:#273029}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 -apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP",sans-serif}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+.wrap{max-width:720px;margin:0 auto;padding:20px 16px 60px}
+header h1{font-size:20px;margin:0 0 2px}
+header p{margin:0;color:var(--mute);font-size:13px}
+.banner{margin:16px 0;padding:14px 16px;border-radius:12px;background:var(--warn-bg);border:1px solid var(--warn);color:var(--ink);display:flex;gap:12px;align-items:center}
+.banner.clear{background:var(--chip);border-color:var(--line)}
+.banner b{font-size:22px;color:var(--warn)}
+.banner.clear b{color:var(--ok)}
+.banner span{font-size:14px}
+</style>
+<div class="wrap">
+<header>
+<h1>復習リマインダー</h1>
+<p>やった問題・ページを記録 → 忘れる頃に「今日復習を」とお知らせします</p>
+</header>
+<div id="banner" class="banner clear"><b>–</b><span>読み込み中…</span></div>
+
+<style>
+.add{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:16px}
+.add h2{font-size:14px;margin:0 0 10px}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+.row input{flex:1 1 140px;min-width:0;padding:9px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:inherit}
+.row input.title{flex:3 1 240px}
+.row input:focus{outline:2px solid var(--accent);outline-offset:0}
+button{font:inherit;cursor:pointer;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:8px 12px}
+button.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:600}
+button:hover{filter:brightness(.97)}
+.hint{font-size:12px;color:var(--mute);margin:8px 0 0}
+</style>
+<form class="add" id="addForm" autocomplete="off">
+<h2>今日やったことを記録</h2>
+<div class="row">
+<input class="title" id="fTitle" placeholder="例: 青チャート 例題45 / 英単語帳 p.32-35" required>
+<input id="fSubject" list="subjects" placeholder="科目 (任意)">
+<datalist id="subjects"></datalist>
+<input id="fDate" type="date" aria-label="学習日">
+<button class="primary" type="submit">追加</button>
+</div>
+<p class="hint">学習日を過去にすれば、あとから記録しても大丈夫です。</p>
+</form>
+
+<style>
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:14px}
+.tabs button{border:none;background:none;border-radius:0;padding:10px 14px;color:var(--mute);border-bottom:2px solid transparent}
+.tabs button[aria-selected=true]{color:var(--ink);border-bottom-color:var(--accent);font-weight:600}
+.cnt{display:inline-block;min-width:20px;padding:0 6px;margin-left:4px;border-radius:10px;background:var(--chip);font-size:12px;color:var(--mute)}
+.tabs button[aria-selected=true] .cnt{background:var(--accent);color:var(--accent-ink)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:10px}
+.card .t{font-weight:600;word-break:break-word}
+.meta{font-size:12px;color:var(--mute);margin-top:2px;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.chip{background:var(--chip);border-radius:6px;padding:0 7px;font-size:12px;color:var(--ink)}
+.late{color:var(--warn);font-weight:600}
+.bar{height:6px;border-radius:3px;background:var(--line);margin:10px 0 4px;overflow:hidden}
+.bar i{display:block;height:100%;border-radius:3px}
+.rlabel{font-size:12px;color:var(--mute)}
+.acts{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+.acts button{flex:1 1 90px;display:flex;flex-direction:column;align-items:center;line-height:1.3}
+.acts small{font-size:11px;color:var(--mute)}
+.acts .good{border-color:var(--ok)}
+.acts .bad{border-color:var(--bad)}
+.acts button.good b{color:var(--ok)}
+.acts button.bad b{color:var(--bad)}
+.empty{text-align:center;color:var(--mute);padding:28px 8px}
+.day{font-size:13px;font-weight:600;margin:16px 0 6px;color:var(--mute)}
+.line{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:9px 12px;background:var(--card);border:1px solid var(--line);border-radius:10px;margin-bottom:6px}
+.line .t{word-break:break-word}
+.del{color:var(--mute);padding:4px 8px;font-size:12px}
+.del.armed{color:var(--bad);border-color:var(--bad)}
+.foot{margin-top:28px;font-size:12px;color:var(--mute);text-align:center}
+</style>
+<div class="tabs" role="tablist" id="tabs">
+<button role="tab" data-tab="today">今日の復習<span class="cnt" id="c-today">0</span></button>
+<button role="tab" data-tab="plan">今後の予定<span class="cnt" id="c-plan">0</span></button>
+<button role="tab" data-tab="all">すべての記録<span class="cnt" id="c-all">0</span></button>
+</div>
+<div id="view"></div>
+<div class="foot" id="foot">復習間隔: 1 → 3 → 7 → 14 → 30 → 60 → 120日後<br><span id="store"></span></div>
+</div>
+
+<script>
+const INTERVALS=[1,3,7,14,30,60,120];
+const LS='fkr-items-v1';
+let items={}, tab='today', db=null, base=null, armed=null;
+
+const z=n=>String(n).padStart(2,'0');
+const ymd=d=>d.getFullYear()+'-'+z(d.getMonth()+1)+'-'+z(d.getDate());
+const today=()=>ymd(new Date());
+const pd=s=>{const [y,m,d]=s.split('-').map(Number);return new Date(y,m-1,d)};
+const addDays=(s,n)=>{const d=pd(s);d.setDate(d.getDate()+n);return ymd(d)};
+const diff=(a,b)=>Math.round((pd(a)-pd(b))/864e5);
+const fmt=s=>{const d=pd(s);return (d.getMonth()+1)+'/'+d.getDate()+'('+'日月火水木金土'[d.getDay()]+')'};
+function h(tag,attrs,...kids){const e=document.createElement(tag);for(const k in (attrs||{})){if(k==='class')e.className=attrs[k];else e.setAttribute(k,attrs[k]);}for(const c of kids){if(c==null)continue;e.append(c.nodeType?c:document.createTextNode(c));}return e}
+
+function loadLocal(){try{const a=JSON.parse(localStorage.getItem(LS)||'[]');items={};a.forEach(x=>items[x.id]=x)}catch(e){items={}}}
+function saveLocal(){try{localStorage.setItem(LS,JSON.stringify(Object.values(items)))}catch(e){}}
+function save(it){items[it.id]=it;saveLocal();if(db){db.doc(base+'/'+it.id).set(it).catch(()=>{})}}
+function remove(id){delete items[id];saveLocal();if(db){db.doc(base+'/'+id).delete().catch(()=>{})}}
+
+function addItem(title,subject,date){
+  const id='i'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+  save({id,title,subject,created:date,last:date,stage:0,due:addDays(date,INTERVALS[0]),mastered:false,log:[]});
+}
+function nextFor(it,r){
+  const t=today();
+  if(r==='good'){const s=it.stage+1;return s>=INTERVALS.length?{stage:s,mastered:true,due:null}:{stage:s,mastered:false,due:addDays(t,INTERVALS[s])}}
+  if(r==='soso'){return {stage:it.stage,mastered:false,due:addDays(t,Math.max(1,Math.round(INTERVALS[it.stage]/2)))}}
+  return {stage:0,mastered:false,due:addDays(t,1)};
+}
+function review(id,r){
+  const it=items[id];if(!it)return;const n=nextFor(it,r);
+  save({...it,...n,last:today(),log:[...it.log,{d:today(),r}]});
+}
+function retention(it){
+  const planned=Math.max(1,diff(it.due,it.last));const el=Math.max(0,diff(today(),it.last));
+  return Math.max(0.05,Math.pow(0.9,el/planned));
+}
+const dueList=()=>Object.values(items).filter(i=>!i.mastered&&i.due<=today()).sort((a,b)=>a.due.localeCompare(b.due));
+const planList=()=>Object.values(items).filter(i=>!i.mastered&&i.due>today()).sort((a,b)=>a.due.localeCompare(b.due));
+
+function lab(n){return n+'日後'}
+function card(it){
+  const od=diff(today(),it.due),R=retention(it),pct=Math.round(R*100);
+  const col=R>=.8?'var(--ok)':R>=.6?'var(--warn)':'var(--bad)';
+  const meta=h('div',{class:'meta'});
+  if(it.subject)meta.append(h('span',{class:'chip'},it.subject));
+  meta.append(h('span',null,'学習日 '+fmt(it.created)),h('span',null,'復習'+(it.stage+1)+'回目'));
+  if(od>0)meta.append(h('span',{class:'late'},od+'日超過'));
+  const bar=h('div',{class:'bar'},h('i',{style:'width:'+pct+'%;background:'+col}));
+  const btn=(r,label,cls)=>{const n=nextFor(it,r);const hint=n.mastered?'定着!':lab(diff(n.due,today()));return h('button',{class:cls,'data-act':'rev','data-r':r,'data-id':it.id},h('b',null,label),h('small',null,'次は'+hint))};
+  return h('div',{class:'card'},h('div',{class:'t'},it.title),meta,bar,h('div',{class:'rlabel'},'想起率の目安 約'+pct+'%'),
+    h('div',{class:'acts'},btn('good','覚えてた','good'),btn('soso','あやしい',''),btn('bad','忘れた','bad')));
+}
+function renderToday(v){
+  const l=dueList();
+  if(!l.length){const n=planList()[0];v.append(h('div',{class:'empty'},'今日復習するものはありません 🎉',h('br'),n?'次は '+fmt(n.due)+' に「'+n.title+'」':'上のフォームから記録を追加しましょう'));return}
+  l.forEach(i=>v.append(card(i)));
+}
+function renderPlan(v){
+  const l=planList();if(!l.length){v.append(h('div',{class:'empty'},'予定はまだありません'));return}
+  let cur=null;
+  l.forEach(i=>{if(i.due!==cur){cur=i.due;v.append(h('div',{class:'day'},fmt(cur)+'  ・'+diff(cur,today())+'日後'))}
+    v.append(h('div',{class:'line'},h('div',null,h('div',{class:'t'},i.title),h('div',{class:'meta'},i.subject?h('span',{class:'chip'},i.subject):null,'復習'+(i.stage+1)+'回目'))))});
+}
+function renderAll(v){
+  const l=Object.values(items).sort((a,b)=>b.created.localeCompare(a.created));
+  if(!l.length){v.append(h('div',{class:'empty'},'記録はまだありません'));return}
+  l.forEach(i=>{
+    const st=i.mastered?'定着済み':'次回 '+fmt(i.due);
+    v.append(h('div',{class:'line'},
+      h('div',null,h('div',{class:'t'},i.title),h('div',{class:'meta'},i.subject?h('span',{class:'chip'},i.subject):null,'学習日 '+fmt(i.created),st)),
+      h('button',{class:'del'+(armed===i.id?' armed':''),'data-act':'del','data-id':i.id},armed===i.id?'本当に削除':'削除')));
+  });
+}
+function render(){
+  const nd=dueList().length,np=planList().length,na=Object.keys(items).length;
+  document.getElementById('c-today').textContent=nd;
+  document.getElementById('c-plan').textContent=np;
+  document.getElementById('c-all').textContent=na;
+  const b=document.getElementById('banner');b.className='banner'+(nd?'':' clear');b.replaceChildren();
+  if(nd){b.append(h('b',null,nd),h('span',null,'件、今日復習したほうがいい記録があります。「今日の復習」から取り組みましょう。'))}
+  else{b.append(h('b',null,'✓'),h('span',null,na?'今日の復習はすべて完了です。':'まだ記録がありません。今日やったことを追加しましょう。'))}
+  document.title=(nd?'('+nd+') ':'')+'復習リマインダー';
+  document.querySelectorAll('#tabs button').forEach(t=>t.setAttribute('aria-selected',t.dataset.tab===tab));
+  const v=document.getElementById('view');v.replaceChildren();
+  ({today:renderToday,plan:renderPlan,all:renderAll})[tab](v);
+  const dl=document.getElementById('subjects');dl.replaceChildren();
+  [...new Set(Object.values(items).map(i=>i.subject).filter(Boolean))].forEach(s=>{const o=document.createElement('option');o.value=s;dl.append(o)});
+}
+
+document.getElementById('tabs').addEventListener('click',e=>{const t=e.target.closest('button');if(!t)return;tab=t.dataset.tab;armed=null;render()});
+document.getElementById('view').addEventListener('click',e=>{
+  const b=e.target.closest('button[data-act]');if(!b)return;const id=b.dataset.id;
+  if(b.dataset.act==='rev'){review(id,b.dataset.r);render()}
+  else if(b.dataset.act==='del'){if(armed===id){armed=null;remove(id)}else armed=id;render()}
+});
+const fDate=document.getElementById('fDate');fDate.value=today();
+document.getElementById('addForm').addEventListener('submit',e=>{
+  e.preventDefault();
+  const t=document.getElementById('fTitle').value.trim();if(!t)return;
+  addItem(t,document.getElementById('fSubject').value.trim(),fDate.value||today());
+  document.getElementById('fTitle').value='';document.getElementById('fTitle').focus();
+  tab='plan';render();
+});
+
+function setStore(msg){document.getElementById('store').textContent=msg}
+loadLocal();render();setStore('保存先: この端末のブラウザ');
+
+(async()=>{
+  try{
+    if(typeof claude==='undefined')return;
+    const to=new Promise((_,rej)=>setTimeout(()=>rej(new Error('timeout')),10000));
+    const [dbm,user]=await Promise.race([Promise.all([claude.use('db'),claude.use('user')]),to]);
+    if(!dbm||!user)return;
+    const id=await user.id();
+    base='data/users/'+id;const col=dbm.collection(base);
+    let first=true;
+    col.onSnapshot(snap=>{
+      const fromCache=snap.metadata&&snap.metadata.fromCache;
+      if(fromCache&&snap.docs.length===0)return;
+      if(first){first=false;db=dbm;
+        if(snap.docs.length===0&&Object.keys(items).length){Object.values(items).forEach(it=>db.doc(base+'/'+it.id).set(it).catch(()=>{}));setStore('保存先: アカウント(端末間で同期)');return}}
+      const remote={};snap.docs.forEach(d=>{const x={...d.data()};if(x.id)remote[x.id]=x});
+      items=remote;saveLocal();render();setStore('保存先: アカウント(端末間で同期)');
+    },()=>{});
+  }catch(e){}
+})();
+</script>
+</body>
+</html>
