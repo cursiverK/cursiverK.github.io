@@ -56,6 +56,10 @@ button:hover{filter:brightness(.97)}
 <datalist id="subjects"></datalist>
 <input id="fDate" type="date" aria-label="学習日">
 </div>
+<p class="hint" id="fHint" hidden></p>
+<div class="row" id="fWrongRow" style="margin-top:8px" hidden>
+<input id="fWrong" placeholder="不正解だった番号 (例: 53,55) ※入れると残りは正解で記録">
+</div>
 <div class="row" style="margin-top:8px">
 <select id="fKind" aria-label="種類"><option value="g">問題(正誤を記録する)</option><option value="n">ページ・範囲(正誤なし)</option></select>
 <select id="fResult" aria-label="今日の結果"><option value="">今日の結果: 未記録</option><option value="ok">今日の結果: 正解 ○</option><option value="ng">今日の結果: 不正解 ×</option></select>
@@ -214,13 +218,57 @@ document.getElementById('view').addEventListener('click',e=>{
 const fDate=document.getElementById('fDate');fDate.value=today();
 const fKind=document.getElementById('fKind'),fResult=document.getElementById('fResult');
 fKind.addEventListener('change',()=>{const g=fKind.value==='g';fResult.disabled=!g;if(!g)fResult.value=''});
+const DASH='〜～~\\-ー–−―';
+const NUM='\\d+(?:\\s*['+DASH+']\\s*\\d+)?';
+const SPEC=new RegExp(NUM+'(?:\\s*[,、，・]\\s*'+NUM+')*','g');
+function specToNums(str){
+  const out=[],seen=new Set();
+  for(const part of str.split(/[,、，・]/)){
+    const p=part.replace(/\s+/g,'');if(!p)continue;
+    const r=p.match(new RegExp('^(\\d+)['+DASH+'](\\d+)$'));
+    let nums;
+    if(r){const a=+r[1],b=+r[2];if(a>b||b-a>=100)return null;nums=[];for(let n=a;n<=b;n++)nums.push(n)}
+    else if(/^\d+$/.test(p))nums=[+p];
+    else return null;
+    for(const n of nums)if(!seen.has(n)){seen.add(n);out.push(n)}
+  }
+  return out;
+}
+function expand(t,graded){
+  if(!graded)return [{title:t,n:null}];
+  let m,last=null;SPEC.lastIndex=0;
+  while((m=SPEC.exec(t))){if(new RegExp('[,、，・'+DASH+']').test(m[0]))last=m}
+  if(!last)return [{title:t,n:null}];
+  const nums=specToNums(last[0]);
+  if(!nums||nums.length<2||nums.length>100)return [{title:t,n:null}];
+  const pre=t.slice(0,last.index),suf=t.slice(last.index+last[0].length);
+  return nums.map(n=>({title:(pre+n+suf).trim(),n}));
+}
+function parseNums(str){
+  const s=(str||'').replace(new RegExp('\\s*(['+DASH+'])\\s*','g'),'$1').replace(/\s+/g,',');
+  return new Set(specToNums(s)||[]);
+}
+const fTitle=document.getElementById('fTitle'),fHint=document.getElementById('fHint'),fWrongRow=document.getElementById('fWrongRow'),fWrong=document.getElementById('fWrong');
+function updHint(){
+  const list=expand(fTitle.value.trim(),fKind.value==='g');
+  if(list.length>1){
+    fHint.hidden=false;fWrongRow.hidden=false;
+    const ts=list.map(x=>x.title);fHint.textContent=list.length+'件に分けて追加します: '+(ts.length<=6?ts.join('、'):ts.slice(0,3).join('、')+' … '+ts[ts.length-1]);
+  }else{fHint.hidden=true;fWrongRow.hidden=true;fWrong.value=''}
+}
+fTitle.addEventListener('input',updHint);
+fKind.addEventListener('change',updHint);
 document.getElementById('addForm').addEventListener('submit',e=>{
   e.preventDefault();
-  const t=document.getElementById('fTitle').value.trim();if(!t)return;
-  const graded=fKind.value==='g';
-  addItem(t,document.getElementById('fSubject').value.trim(),fDate.value||today(),graded,graded?fResult.value:'');
-  fResult.value='';
-  document.getElementById('fTitle').value='';document.getElementById('fTitle').focus();
+  const t=fTitle.value.trim();if(!t)return;
+  const graded=fKind.value==='g',subject=document.getElementById('fSubject').value.trim(),date=fDate.value||today();
+  const list=expand(t,graded),wrong=parseNums(fWrong.value),hasWrong=wrong.size>0&&list.length>1;
+  list.forEach(x=>{
+    let res=graded?fResult.value:'';
+    if(hasWrong&&x.n!=null)res=wrong.has(x.n)?'ng':'ok';
+    addItem(x.title,subject,date,graded,res);
+  });
+  fResult.value='';fWrong.value='';fTitle.value='';updHint();fTitle.focus();
   tab='plan';render();
 });
 
