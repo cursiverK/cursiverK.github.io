@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>マイ単語帳</title>
-<meta name="claude:viewport-fit-sides" content="cover">
+<title>英語単語帳</title>
+<meta name="claude:search" content="英語の単語を覚えるための単語帳。スプレッドシートの単語を読み込み、英語を見て和訳を思い出すフラッシュカードと、和訳を見て英語を打ち込む入力テストができる。忘却曲線に沿った復習モードと、音声で発音を聞く機能がある。罫線の入った単語カード風の赤い画面。暗記カード、英単語アプリ、語学学習ツールとも呼べる。">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Serif&family=JetBrains+Mono:wght@400;500&family=Zen+Kaku+Gothic+New:wght@400;500;700&display=swap">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <style>
@@ -33,6 +33,7 @@
   color-scheme:dark;
 }
 *{box-sizing:border-box}
+:root{padding-top:env(safe-area-inset-top,0px); padding-bottom:env(safe-area-inset-bottom,0px)}
 body{
   margin:0; background:var(--bg); color:var(--ink);
   font-family:var(--f-ui); font-size:16px; line-height:1.65;
@@ -166,6 +167,7 @@ select{min-height:44px; padding:0 10px; background:var(--surface); border:1px so
 .fb .ans-word{font-family:var(--f-en); font-size:1.7rem; line-height:1.2; overflow-wrap:anywhere}
 .fb .yours{font-size:.9rem; color:var(--muted); overflow-wrap:anywhere}
 .fb .link{justify-self:start}
+.fb .links{display:flex; gap:16px; flex-wrap:wrap}
 
 /* result */
 .score{margin:0; font-family:var(--f-mono); font-size:4rem; line-height:1; font-variant-numeric:tabular-nums}
@@ -178,17 +180,25 @@ select{min-height:44px; padding:0 10px; background:var(--surface); border:1px so
 @media (max-width:480px){ .missed div{grid-template-columns:2.6rem minmax(0,1fr)} .missed .j{grid-column:2} }
 
 .btn svg{width:18px; height:18px; flex:none}
-.speakrow{display:flex}
+.speakrow{display:flex; gap:12px; flex-wrap:wrap}
 .field select{min-width:0}
 ol.steps{margin:0; padding-left:1.3em; display:grid; gap:6px; font-size:.9rem}
 pre.code{margin:0; max-height:300px; overflow:auto; padding:12px; background:var(--bg); border:1px solid var(--line); border-radius:6px; font-family:var(--f-mono); font-size:.78rem; line-height:1.5; white-space:pre}
+.accents{display:flex; flex-wrap:wrap; gap:6px}
+.chip{min-width:40px; min-height:40px; padding:0 10px; border:1px solid var(--line); background:var(--surface); border-radius:6px; cursor:pointer; font-family:var(--f-en); font-size:1.3rem; line-height:1}
+.chip:hover{border-color:var(--accent)}
+.mode:disabled{opacity:.45; cursor:default}
+.mode:disabled:hover{border-color:var(--line)}
 @media (prefers-reduced-motion: reduce){
   .flip .inner, .meter i{transition:none}
 }
 </style>
 
+</head>
+<body>
+
 <div class="wrap">
-  <div class="brand"><i></i><span>マイ単語帳</span></div>
+  <div class="brand"><i></i><span>英語単語帳</span></div>
 
   <!-- HOME -->
   <section id="home">
@@ -213,19 +223,29 @@ pre.code{margin:0; max-height:300px; overflow:auto; padding:12px; background:var
         <label class="field"><span>開始</span><input id="from" type="number" inputmode="numeric" placeholder="1"></label>
         <label class="field"><span>終了</span><input id="to" type="number" inputmode="numeric" placeholder="100"></label>
         <label class="check"><input id="shuffle" type="checkbox" checked><span>ランダムな順番で出す</span></label>
+        <label class="check" hidden><input id="looseAccent" type="checkbox"><span>入力テストでアクセント記号の違いを許す</span></label>
       </div>
       <p class="range-count" id="rangeCount"></p>
     </div>
 
     <div class="range" id="ttsBox">
-      <p class="eyebrow">音声（このデバイスの読み上げ機能）</p>
+      <p class="eyebrow" id="ttsEyebrow">音声（このデバイスの読み上げ機能）</p>
+      <p class="range-count" id="audioNote" hidden>単語・和訳・例文は、単語帳の音声ファイルを使います。ファイルが見つからない単語は、下の端末の声で読み上げます。</p>
       <div class="range-row">
-        <label class="check"><input id="tts" type="checkbox" checked><span>英単語を読み上げる</span></label>
+        <label class="check"><input id="tts" type="checkbox" checked><span>英語を読み上げる</span></label>
         <label class="field"><span>速さ</span>
           <select id="rate"><option value="0.7">ゆっくり</option><option value="0.9" selected>ふつう</option><option value="1.1">はやめ</option></select>
         </label>
         <label class="field" id="voiceRow" hidden><span>声</span><select id="voice"></select></label>
       </div>
+      <p class="range-count" id="voiceNote">MacとiPhoneでは Samantha が最初の声になります。</p>
+      <details class="loader" id="voiceDebug">
+        <summary>この端末から見えている声の一覧</summary>
+        <div class="loader-body">
+          <p class="muted" style="font-size:.85rem; overflow-wrap:anywhere" id="voiceCount"></p>
+          <pre class="code" id="voiceList"></pre>
+        </div>
+      </details>
     </div>
 
     <div>
@@ -233,22 +253,52 @@ pre.code{margin:0; max-height:300px; overflow:auto; padding:12px; background:var
         <button class="mode" id="startFlash" type="button">
           <span class="dir">EN → JA</span>
           <b>フラッシュカード</b>
-          <span>英単語を見て、和訳を思い出す</span>
+          <span>英語を見て、和訳を思い出す</span>
         </button>
         <button class="mode" id="startQuiz" type="button">
           <span class="dir">JA → EN</span>
           <b>入力テスト</b>
-          <span>和訳を見て、英単語を打ち込む</span>
+          <span>和訳を見て、英語を打ち込む</span>
         </button>
       </div>
       <p class="start-msg" id="startMsg" role="alert"></p>
+    </div>
+
+    <div class="range" id="reviewBox">
+      <p class="eyebrow">復習（忘却曲線）</p>
+      <p class="range-count" id="reviewInfo"></p>
+      <div class="modes">
+        <button class="mode" id="revFlash" type="button">
+          <span class="dir">EN → JA</span>
+          <b>フラッシュカードで復習</b>
+          <span id="revFlashN"></span>
+        </button>
+        <button class="mode" id="revQuiz" type="button">
+          <span class="dir">JA → EN</span>
+          <b>入力テストで復習</b>
+          <span id="revQuizN"></span>
+        </button>
+      </div>
+      <details class="loader" id="moveBox">
+        <summary>復習の記録を別の端末に移す</summary>
+        <div class="loader-body">
+          <p class="muted" style="font-size:.85rem">復習の記録は、この端末のブラウザに保存されます。iPhone と Mac で共有するときは、「書き出す」で出るテキストをコピーし、もう一方の端末の欄に貼り付けて「読み込む」を押します。</p>
+          <label class="sr" for="srsText">復習の記録</label>
+          <textarea id="srsText" spellcheck="false" placeholder="ここに記録のテキストが出ます。別の端末のテキストを貼り付けて、読み込むこともできます。"></textarea>
+          <div class="actions">
+            <button class="btn" id="srsExport" type="button">書き出す</button>
+            <button class="btn primary" id="srsImport" type="button">読み込む</button>
+          </div>
+          <p class="status" id="srsStatus" role="status"></p>
+        </div>
+      </details>
     </div>
 
     <details class="loader" id="loader">
       <summary>スプレッドシートを読み込む</summary>
       <div class="loader-body">
         <p class="cols" aria-label="使う列">
-          <span class="use">A 番号</span><span class="use">B 英単語</span><span class="use">C 和訳</span><span class="skip">D</span><span class="skip">E</span>
+          <span class="use">A 番号</span><span class="use">B 英語</span><span class="use">C 和訳</span><span class="skip">D</span><span class="skip">E</span>
         </p>
         <p class="muted" style="font-size:.9rem">D列以降にデータがあっても使いません。1行目が見出しでも自動で飛ばします。</p>
         <div class="tabs" role="tablist">
@@ -297,6 +347,7 @@ pre.code{margin:0; max-height:300px; overflow:auto; padding:12px; background:var
       <span class="prog" id="progText"></span>
     </div>
     <div class="meter" aria-hidden="true"><i id="meterFill"></i></div>
+    <p class="cue" id="clipMsg" role="status" hidden></p>
 
     <div id="flash" hidden>
       <div style="display:grid; gap:20px">
@@ -319,6 +370,8 @@ pre.code{margin:0; max-height:300px; overflow:auto; padding:12px; background:var
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg>
             発音を聞く
           </button>
+          <button class="btn" id="clip2" type="button" hidden>和訳を聞く</button>
+          <button class="btn" id="clip3" type="button" hidden>例文を聞く</button>
         </div>
         <div class="actions">
           <button class="btn primary" id="reveal" type="button">答えを見る <kbd>→</kbd></button>
@@ -336,8 +389,9 @@ pre.code{margin:0; max-height:300px; overflow:auto; padding:12px; background:var
         <span class="ja big" id="qJa"></span>
         <span class="cue" id="qLen"></span>
       </div>
-      <label class="sr" for="ans">英単語</label>
-      <input id="ans" type="text" lang="en" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" placeholder="英単語を入力">
+      <label class="sr" for="ans">英語</label>
+      <input id="ans" type="text" lang="en" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" placeholder="英語を入力">
+      <div class="accents" id="accents" hidden role="group" aria-label="アクセント記号つきの文字"></div>
       <div class="hintline" id="hintLine" aria-live="polite"></div>
       <div class="fb" id="fb" hidden role="status"></div>
       <div class="actions">
@@ -415,9 +469,19 @@ function deck_(sheet) {
    貼り付け・ファイルの手動読み込みだけが使えます。
 ==================================================== */
 var BOOKS = [
-  { name: 'ex準1級', url: 'https://script.google.com/macros/s/AKfycbzjQ76R2n7owZY3K8cpNg4Pr4XcvLi_k7BLE2V56DlGcT9e_ALaY97Llqld0U4XCtli8w/exec' },
-  { name: 'LEAP', url: 'https://script.google.com/macros/s/AKfycbx73Vqv_aX-GKC2sMhU_gpHJZA8igNk-HB-bnjVBay7gDmcJvlD2mvX5G7b41A8iAN6/exec' }
+  { name: 'ex_pre1', url: 'https://script.google.com/macros/s/AKfycbzjQ76R2n7owZY3K8cpNg4Pr4XcvLi_k7BLE2V56DlGcT9e_ALaY97Llqld0U4XCtli8w/exec' },
+  { name: 'leap', url: 'https://script.google.com/macros/s/AKfycbx73Vqv_aX-GKC2sMhU_gpHJZA8igNk-HB-bnjVBay7gDmcJvlD2mvX5G7b41A8iAN6/exec' }
 ];
+
+/* ====================== 音声ファイル ======================
+   単語帳の会社の音声ファイルを使う設定です。ファイル名は「番号-1」が単語、「番号-2」が和訳、「番号-3」が例文です。
+   番号はA列の番号です。例: 12-1.mp3
+   base: 音声ファイルを置いたフォルダのURL。このHTMLと同じ場所に audio フォルダを置くなら 'audio/'。
+         空のままなら、音声ファイルは使わず、端末の声で単語を読み上げます。
+   ext:  ファイルの拡張子（mp3 など）。
+   pad:  番号を何桁にそろえるか。0なら、そろえません。4なら 0012-1.mp3 のようになります。
+==================================================== */
+var AUDIO = { base: '', ext: 'mp3', pad: 0 };
 
 (function(){
   var $ = function(s){ return document.querySelector(s); };
@@ -430,12 +494,14 @@ var BOOKS = [
 
   var deck = [], srcLabel = '', isSample = true;
   var wb = null, fileName = '';
-  var session = null, lastMode = 'flash';
+  var session = null, lastMode = 'flash', lastReview = false;
   var curStatus = '#status';
 
   /* ---------- helpers ---------- */
   function esc(s){ return String(s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
-  function norm(s){ return String(s).normalize('NFKC').trim().toLowerCase().replace(/[‘’]/g,"'").replace(/\s+/g,' '); }
+  function norm(s){ return String(s).normalize('NFKC').trim().toLowerCase().replace(/[‘’ʼ]/g,"'").replace(/œ/g,'oe').replace(/æ/g,'ae').replace(/\s+/g,' '); }
+  function fold(s){ return norm(s).normalize('NFD').replace(/[̀-ͯ]/g,'').normalize('NFC'); }
+  function bare(s){ return String(s).replace(/\s*[\(（][^\)）]*[\)）]\s*/g,' ').trim(); }
   function shuffled(a){ a = a.slice(); for(var i=a.length-1;i>0;i--){ var j=Math.floor(Math.random()*(i+1)); var t=a[i]; a[i]=a[j]; a[j]=t; } return a; }
   function setStatus(msg, kind){ var el=$(curStatus); el.textContent=msg; el.className='status'+(kind?' '+kind:''); }
 
@@ -444,7 +510,7 @@ var BOOKS = [
     try{
       localStorage.setItem(KEY, JSON.stringify({deck:deck, src:srcLabel, sample:isSample,
         settings:{from:$('#from').value, to:$('#to').value, shuffle:$('#shuffle').checked,
-          tts:$('#tts').checked, rate:$('#rate').value, voice:$('#voice').value}}));
+          tts:$('#tts').checked, rate:$('#rate').value, voice:$('#voice').value, voiceUser:voiceUser, loose:$('#looseAccent').checked}}));
     }catch(e){}
   }
   function restore(){
@@ -457,7 +523,9 @@ var BOOKS = [
       if(o.settings){ $('#from').value = o.settings.from || ''; $('#to').value = o.settings.to || ''; $('#shuffle').checked = o.settings.shuffle !== false;
         $('#tts').checked = o.settings.tts !== false;
         if(o.settings.rate) $('#rate').value = o.settings.rate;
-        savedVoice = o.settings.voice || '';
+        $('#looseAccent').checked = !!o.settings.loose;
+        voiceUser = !!o.settings.voiceUser;
+        savedVoice = voiceUser ? (o.settings.voice || '') : '';
       }
       return true;
     }catch(e){ return false; }
@@ -502,7 +570,7 @@ var BOOKS = [
   function applyRows(rows, label, keepRange){
     var d = rowsToDeck(rows);
     if(!d.length){
-      setStatus('A〜C列から単語を読み取れませんでした。A列に番号、B列に英単語、C列に和訳が入っているか確認してください。', 'err');
+      setStatus('A〜C列から単語を読み取れませんでした。A列に番号、B列に英語、C列に和訳が入っているか確認してください。', 'err');
       return false;
     }
     deck = d; srcLabel = label; isSample = false;
@@ -510,6 +578,62 @@ var BOOKS = [
     save(); refreshHome();
     setStatus(d.length + '語を読み込みました。', 'ok');
     return true;
+  }
+
+  /* ---------- spaced review (forgetting curve) ---------- */
+  /* After the n-th correct answer in a row, the next review comes after REVIEW_DAYS[n-1] days (the last value repeats). */
+  var REVIEW_DAYS = [1, 3, 7, 14, 30, 60, 120];
+  var SRS_KEY = 'tangocho:srs';
+  var srs = {};   /* "deck label|number|direction" -> [stage, due (ms), last answered (ms), word]; direction fj = EN to JA, jf = JA to EN */
+  function srsLoad(){ try{ srs = JSON.parse(localStorage.getItem(SRS_KEY)) || {}; }catch(e){ srs = {}; } }
+  function srsSave(){ try{ localStorage.setItem(SRS_KEY, JSON.stringify(srs)); }catch(e){} }
+  function dayStart(ms, plusDays){ var d = new Date(ms); return new Date(d.getFullYear(), d.getMonth(), d.getDate() + (plusDays || 0)).getTime(); }
+  function srsKey(item, dir){ return srcLabel + '|' + item.n + '|' + dir; }
+  function srsGet(item, dir){ var r = srs[srsKey(item, dir)]; return r && r[3] === item.en ? r : null; }
+  function srsDue(item, dir, now){ var r = srsGet(item, dir); return !!r && r[1] <= now; }
+  function srsRecord(item, dir, ok){
+    var key = srsKey(item, dir), now = Date.now(), r = srsGet(item, dir);
+    var prev = r ? r.slice() : null;
+    if(!ok){
+      srs[key] = [0, now, now, item.en];
+    }else if(!r){
+      srs[key] = [1, dayStart(now, REVIEW_DAYS[0]), now, item.en];
+    }else if(r[1] <= now){
+      var st = r[0] + 1;
+      srs[key] = [st, dayStart(now, REVIEW_DAYS[Math.min(st, REVIEW_DAYS.length) - 1]), now, item.en];
+    }else{
+      r[2] = now;   /* answered before it was due: the schedule stays */
+    }
+    srsSave();
+    return {key:key, prev:prev};
+  }
+  function srsUndo(rec){
+    if(!rec) return;
+    if(rec.prev) srs[rec.key] = rec.prev; else delete srs[rec.key];
+    srsSave();
+  }
+  function srsNextText(item, dir){
+    var r = srsGet(item, dir); if(!r) return '';
+    var days = Math.round((dayStart(r[1]) - dayStart(Date.now())) / 86400000);
+    if(r[0] === 0 || days <= 0) return '次の復習: 今日、もう一度';
+    return '次の復習: ' + (days === 1 ? '明日' : days + '日後');
+  }
+  function dueItems(dir){
+    var now = Date.now();
+    return filtered().filter(function(d){ return srsDue(d, dir, now); })
+      .sort(function(a, b){ return srsGet(a, dir)[1] - srsGet(b, dir)[1]; });
+  }
+  function srsMerge(inc){
+    var n = 0;
+    Object.keys(inc || {}).forEach(function(k){
+      var r = inc[k];
+      if(k === '__proto__' || !Array.isArray(r) || r.length < 4) return;
+      if(typeof r[0] !== 'number' || typeof r[1] !== 'number' || typeof r[2] !== 'number') return;
+      var cur = srs[k];
+      if(!cur || r[2] > cur[2]){ srs[k] = [r[0], r[1], r[2], String(r[3])]; n++; }
+    });
+    if(n) srsSave();
+    return n;
   }
 
   /* ---------- home ---------- */
@@ -525,9 +649,11 @@ var BOOKS = [
     $('#to').placeholder = String(Math.max.apply(null, ns));
     $('#rangeCount').textContent = 'この範囲: ' + filtered().length + '語';
     $('#startMsg').textContent = '';
+    refreshReview();
   }
   ['#from','#to'].forEach(function(s){ $(s).addEventListener('input', function(){ refreshHome(); save(); }); });
   $('#shuffle').addEventListener('change', save);
+  $('#looseAccent').addEventListener('change', save);
 
   function show(view){
     ['home','session','result'].forEach(function(id){ $('#'+id).hidden = id !== view; });
@@ -576,7 +702,7 @@ var BOOKS = [
           var rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[i]], {header:1, raw:false, defval:''});
           if(rowsToDeck(rows).length){ sel.selectedIndex = i; loadSheet(wb.SheetNames[i]); return; }
         }
-        setStatus('どのシートからも単語を読み取れませんでした。A列に番号、B列に英単語、C列に和訳が入っているか確認してください。', 'err');
+        setStatus('どのシートからも単語を読み取れませんでした。A列に番号、B列に英語、C列に和訳が入っているか確認してください。', 'err');
       }else{
         wb = null; $('#sheetRow').hidden = true;
         var text;
@@ -592,26 +718,66 @@ var BOOKS = [
     var items = filtered();
     return $('#shuffle').checked ? shuffled(items) : items;
   }
-  function begin(mode, items){
+  function begin(mode, items, review){
     if(!items.length){ $('#startMsg').textContent = 'この範囲には単語がありません。開始と終了の番号を見直してください。'; return; }
-    lastMode = mode;
-    session = {mode:mode, items:items, i:0, res:new Array(items.length).fill(null), flipped:false, revealed:false, checked:false, hint:0};
+    lastMode = mode; lastReview = !!review;
+    session = {mode:mode, items:items, i:0, res:new Array(items.length).fill(null), flipped:false, revealed:false, checked:false, hint:0, review:!!review};
     show('session');
     render();
   }
   $('#startFlash').addEventListener('click', function(){ begin('flash', buildItems()); });
   $('#startQuiz').addEventListener('click', function(){ begin('quiz', buildItems()); });
-  $('#quit').addEventListener('click', function(){ session = null; show('home'); });
-  $('#toHome').addEventListener('click', function(){ session = null; show('home'); });
-  $('#retryAll').addEventListener('click', function(){ begin(lastMode, buildItems()); });
+  $('#quit').addEventListener('click', function(){ session = null; show('home'); refreshHome(); });
+  $('#toHome').addEventListener('click', function(){ session = null; show('home'); refreshHome(); });
+  $('#retryAll').addEventListener('click', function(){ if(lastReview) beginReview(lastMode); else begin(lastMode, buildItems()); });
   $('#retryMissed').addEventListener('click', function(){
     var s = session; if(!s) return;
-    begin(s.mode, s.items.filter(function(_, i){ return !s.res[i]; }));
+    begin(s.mode, s.items.filter(function(_, i){ return !s.res[i]; }), s.review);
+  });
+
+  /* review buttons and the record transfer box */
+  var REVIEW_MAX = 30;   /* words per review session; the rest stay due */
+  function refreshReview(){
+    var nf = dueItems('fj').length, nj = dueItems('jf').length;
+    var doneF = deck.filter(function(d){ return srsGet(d, 'fj'); }).length;
+    var doneJ = deck.filter(function(d){ return srsGet(d, 'jf'); }).length;
+    $('#revFlashN').textContent = nf ? nf + '語が復習の時期です' : '今日の復習はありません';
+    $('#revQuizN').textContent = nj ? nj + '語が復習の時期です' : '今日の復習はありません';
+    $('#revFlash').disabled = !nf; $('#revQuiz').disabled = !nj;
+    $('#reviewInfo').textContent = '記録のある単語: 英語→日本語 ' + doneF + '語、日本語→英語 ' + doneJ + '語。正解するたびに、復習の間隔が 1・3・7・14・30・60・120日と延びます。間違えた単語は、すぐに復習の対象に戻ります。';
+  }
+  function beginReview(mode){
+    var items = dueItems(mode === 'flash' ? 'fj' : 'jf').slice(0, REVIEW_MAX);
+    if($('#shuffle').checked) items = shuffled(items);
+    if(!items.length){ session = null; show('home'); refreshHome(); $('#startMsg').textContent = '復習する単語は、もうありません。'; return; }
+    begin(mode, items, true);
+  }
+  $('#revFlash').addEventListener('click', function(){ beginReview('flash'); });
+  $('#revQuiz').addEventListener('click', function(){ beginReview('quiz'); });
+  $('#srsExport').addEventListener('click', function(){
+    var box = $('#srsText'), st = $('#srsStatus');
+    box.value = JSON.stringify(srs);
+    var n = Object.keys(srs).length;
+    function fallback(){ box.focus(); box.select(); st.className = 'status'; st.textContent = n + '件を書き出しました。テキストを選択したので、コピーしてください。'; }
+    if(navigator.clipboard && navigator.clipboard.writeText){
+      navigator.clipboard.writeText(box.value).then(function(){ st.className = 'status ok'; st.textContent = n + '件を書き出して、コピーしました。'; }, fallback);
+    }else fallback();
+  });
+  $('#srsImport').addEventListener('click', function(){
+    var st = $('#srsStatus'), inc;
+    try{ inc = JSON.parse($('#srsText').value); }catch(e){ inc = null; }
+    if(!inc || typeof inc !== 'object' || Array.isArray(inc)){
+      st.className = 'status err'; st.textContent = '記録のテキストを読み取れません。「書き出す」で出たテキストを、そのまま貼り付けてください。'; return;
+    }
+    var n = srsMerge(inc);
+    refreshHome();
+    st.className = 'status ok'; st.textContent = n + '件を読み込みました（新しい記録だけが反映されます）。';
   });
 
   function render(){
     var s = session, it = s.items[s.i];
-    $('#progText').textContent = (s.i + 1) + ' / ' + s.items.length;
+    showClipMsg('');
+    $('#progText').textContent = (s.review ? '復習 ' : '') + (s.i + 1) + ' / ' + s.items.length;
     $('#meterFill').style.width = (s.i / s.items.length * 100) + '%';
     if(s.mode === 'flash'){
       $('#quiz').hidden = true; $('#flash').hidden = false;
@@ -626,13 +792,13 @@ var BOOKS = [
       $('#fJa').textContent = it.ja;
       $('#fEn2').textContent = it.en;
       $('#reveal').hidden = false; $('#judge').hidden = true;
-      speak(it.en);
+      playClip(it, 1);
     }else{
       $('#flash').hidden = true; $('#quiz').hidden = false;
       s.checked = false; s.hint = 0;
       $('#qNo').textContent = it.n;
       $('#qJa').textContent = it.ja;
-      $('#qLen').textContent = it.en.length + '文字';
+      $('#qLen').textContent = bare(it.en).length + '文字';
       var a = $('#ans'); a.value = ''; a.readOnly = false;
       $('#hintLine').textContent = '';
       $('#fb').hidden = true;
@@ -653,7 +819,7 @@ var BOOKS = [
     $('#flipper').classList.toggle('flipped', s.flipped);
     if(s.flipped){ s.revealed = true; $('#reveal').hidden = true; $('#judge').hidden = false; }
   }
-  function mark(ok){ var s = session; if(!s || !s.revealed) return; s.res[s.i] = ok; next(); }
+  function mark(ok){ var s = session; if(!s || !s.revealed) return; s.res[s.i] = ok; srsRecord(s.items[s.i], 'fj', ok); next(); }
   $('#flipper').addEventListener('click', function(){ flip(); });
   $('#flipper').addEventListener('keydown', function(e){ if(e.key === 'Enter' || e.key === ' '){ e.preventDefault(); flip(); } });
   $('#reveal').addEventListener('click', function(){ flip(true); });
@@ -669,26 +835,38 @@ var BOOKS = [
   });
 
   /* typing quiz */
-  function showFeedback(ok, userRaw, silent){
+  function showFeedback(ok, userRaw, silent, note){
     var s = session, it = s.items[s.i];
     var fb = $('#fb');
     fb.hidden = false;
     fb.className = 'fb ' + (ok ? 'ok' : 'ng');
     var html = '<strong class="' + (ok ? 'ok' : 'ng') + '">' + (ok ? '正解' : '不正解') + '</strong><span class="ans-word">' + esc(it.en) + '</span>';
+    if(note) html += '<span class="yours">' + esc(note) + '</span>';
+    var nx = srsNextText(it, 'jf');
+    if(nx) html += '<span class="yours">' + esc(nx) + '</span>';
     if(!ok && userRaw) html += '<span class="yours">あなたの入力: ' + esc(userRaw) + '</span><button type="button" class="link" id="override">正解として数える</button>';
-    if(TTS_OK) html += '<button type="button" class="link" id="speakAns">もう一度聞く</button>';
+    var lk = '';
+    if(TTS_OK || AUDIO_ON) lk += '<button type="button" class="link" id="speakAns">もう一度聞く</button>';
+    if(AUDIO_ON) lk += '<button type="button" class="link" id="clip2Ans">和訳を聞く</button><button type="button" class="link" id="clip3Ans">例文を聞く</button>';
+    if(lk) html += '<span class="links">' + lk + '</span>';
     fb.innerHTML = html;
     s.checked = true;
     $('#ans').readOnly = true;
     $('#hintBtn').disabled = true; $('#skipBtn').disabled = true;
     $('#submitBtn').textContent = s.i === s.items.length - 1 ? '結果を見る' : '次へ';
     $('#submitBtn').focus();
-    if(!silent) speak(it.en);
+    if(!silent) playClip(it, 1);
   }
   $('#fb').addEventListener('click', function(e){
     if(!session) return;
-    if(e.target.id === 'override'){ session.res[session.i] = true; showFeedback(true, '', true); }
-    else if(e.target.id === 'speakAns'){ speak(session.items[session.i].en, true); }
+    if(e.target.id === 'override'){
+      var os = session, oit = os.items[os.i];
+      srsUndo(os.rec); os.rec = srsRecord(oit, 'jf', !os.hint);
+      os.res[os.i] = true; showFeedback(true, '', true);
+    }
+    else if(e.target.id === 'speakAns'){ playClip(session.items[session.i], 1, true); }
+    else if(e.target.id === 'clip2Ans'){ playClip(session.items[session.i], 2, true); }
+    else if(e.target.id === 'clip3Ans'){ playClip(session.items[session.i], 3, true); }
   });
   $('#quiz').addEventListener('submit', function(e){
     e.preventDefault();
@@ -696,25 +874,42 @@ var BOOKS = [
     if(s.checked){ next(); return; }
     var raw = $('#ans').value;
     if(!norm(raw)){ $('#ans').focus(); return; }
-    var ok = norm(raw) === norm(s.items[s.i].en);
+    var en = s.items[s.i].en, f = $('#looseAccent').checked ? fold : norm;
+    var ok = f(raw) === f(en) || f(raw) === f(bare(en));
+    var accentOnly = !ok && (fold(raw) === fold(en) || fold(raw) === fold(bare(en)));
     s.res[s.i] = ok;
-    showFeedback(ok, raw.trim());
+    s.rec = srsRecord(s.items[s.i], 'jf', ok && !s.hint);
+    showFeedback(ok, raw.trim(), false, accentOnly ? 'アクセント記号が違います。' : (ok && s.hint ? 'ヒントを使ったので、復習の記録では不正解として扱います。' : ''));
   });
   $('#skipBtn').addEventListener('click', function(){
     var s = session; if(!s || s.checked) return;
     s.res[s.i] = false;
+    s.rec = srsRecord(s.items[s.i], 'jf', false);
     showFeedback(false, '');
   });
   $('#hintBtn').addEventListener('click', function(){
     var s = session; if(!s || s.checked) return;
     s.hint++;
-    var w = s.items[s.i].en, shown = 0;
+    var w = bare(s.items[s.i].en), shown = 0;
     $('#hintLine').textContent = w.split('').map(function(ch){
       if(ch === ' ') return '  ';
+      if(ch === "'" || ch === '-') return ch;
       shown++;
       return shown <= s.hint ? ch : '_';
     }).join(' ');
     $('#ans').focus();
+  });
+
+  /* accent keys */
+  $('#accents').innerHTML = 'éèêëàâçôîïûùüœ'.split('').map(function(c){ return '<button type="button" class="chip" aria-label="' + c + '">' + c + '</button>'; }).join('');
+  $('#accents').addEventListener('mousedown', function(e){ e.preventDefault(); });
+  $('#accents').addEventListener('click', function(e){
+    var b = e.target.closest('.chip'), a = $('#ans');
+    if(!b || a.readOnly) return;
+    var st = a.selectionStart == null ? a.value.length : a.selectionStart;
+    var en = a.selectionEnd == null ? st : a.selectionEnd;
+    a.value = a.value.slice(0, st) + b.textContent + a.value.slice(en);
+    a.focus(); a.setSelectionRange(st + 1, st + 1);
   });
 
   /* result */
@@ -723,7 +918,7 @@ var BOOKS = [
     $('#meterFill').style.width = '100%';
     var good = s.res.filter(Boolean).length, total = s.items.length;
     var missed = s.items.filter(function(_, i){ return !s.res[i]; });
-    $('#rMode').textContent = s.mode === 'flash' ? 'フラッシュカード　英語 → 日本語' : '入力テスト　日本語 → 英語';
+    $('#rMode').textContent = (s.review ? '復習　' : '') + (s.mode === 'flash' ? 'フラッシュカード　英語 → 日本語' : '入力テスト　日本語 → 英語');
     $('#rScore').textContent = good;
     $('#rTotal').textContent = total;
     $('#rMsg').textContent = missed.length ? (s.mode === 'flash' ? '覚えた単語が ' + good + ' 語、もう一度見る単語が ' + missed.length + ' 語です。' : missed.length + ' 語を間違えました。') : '全部できました。';
@@ -737,41 +932,135 @@ var BOOKS = [
 
   /* ---------- speech (the device's own voices) ---------- */
   var TTS_OK = 'speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined';
-  var voices = [], savedVoice = '';
+  var voices = [], savedVoice = '', voiceUser = false, lastSpoken = {text:'', at:0}, speakSeq = 0;
   function langOf(v){ return String(v.lang || '').replace('_', '-'); }
+  function isSamantha(v){ return /samantha/i.test(v.name || '') || /samantha/i.test(v.voiceURI || ''); }
+  function voiceNote(total){
+    var el = $('#voiceNote'); if(!el) return;
+    var name = $('#voice').value;
+    if(!voices.length){
+      el.textContent = '英語の声が見つかりません。（このブラウザから見える声: ' + total + '件）端末に英語の声を入れると使えます。';
+    }else if(voices.some(isSamantha)){
+      el.textContent = '使う声: ' + name + '（Samantha が使えます）';
+    }else{
+      el.textContent = '使う声: ' + name + '。このブラウザからは Samantha が見えていません。（見える英語の声: ' + voices.length + '件）';
+    }
+  }
   function loadVoices(){
     if(!TTS_OK) return;
-    voices = speechSynthesis.getVoices().filter(function(v){ return /^en/i.test(v.lang); });
-    var sel = $('#voice'), cur = sel.value || savedVoice;
+    var all = speechSynthesis.getVoices() || [];
+    var dl = $('#voiceList');
+    if(dl){
+      $('#voiceCount').textContent = '全部で ' + all.length + ' 件 / ' + (typeof navigator !== 'undefined' ? navigator.userAgent : '');
+      dl.textContent = all.map(function(v){ return v.name + '  [' + (v.lang || '') + ']'; }).join('\n') || '（1件も見えていません）';
+    }
+    var seen = {};
+    voices = all.filter(function(v){ return /^en/i.test(v.lang || '') || isSamantha(v); }).filter(function(v){
+      /* the same voice is sometimes listed twice: keep one */
+      var k = (v.name || '') + '|' + langOf(v);
+      if(seen[k]) return false;
+      seen[k] = true;
+      return true;
+    });
+    var sel = $('#voice'), cur = voiceUser ? (sel.value || savedVoice) : '';
     sel.innerHTML = voices.map(function(v){ return '<option value="'+esc(v.name)+'">'+esc(v.name)+' ('+esc(langOf(v))+')</option>'; }).join('');
     $('#voiceRow').hidden = !voices.length;
-    if(!voices.length) return;
-    var pick = voices.filter(function(v){ return v.name === cur; })[0]
-      || voices.filter(function(v){ return langOf(v) === 'en-US'; })[0] || voices[0];
-    sel.value = pick.name;
+    if(voices.length){
+      var pick = voices.filter(function(v){ return v.name === cur; })[0]
+        || voices.filter(isSamantha).sort(function(a, b){ return a.name.length - b.name.length; })[0]
+        || voices.filter(function(v){ return langOf(v) === 'en-US'; })[0] || voices[0];
+      sel.value = pick.name;
+    }
+    voiceNote(all.length);
+  }
+  function say(text, withVoice, seq){
+    var u = new SpeechSynthesisUtterance(text);
+    var v = withVoice ? voices.filter(function(x){ return x.name === $('#voice').value; })[0] : null;
+    if(v){ u.voice = v; u.lang = v.lang; } else u.lang = 'en-US';
+    u.rate = parseFloat($('#rate').value) || 0.9;
+    u.onerror = function(e){
+      /* if the chosen voice cannot play, try once more with the default French voice */
+      if(!withVoice || seq !== speakSeq) return;
+      if(e && /canceled|interrupted/.test(e.error || '')) return;
+      try{ say(text, false, seq); }catch(x){}
+    };
+    speechSynthesis.speak(u);
   }
   function speak(text, force){
     if(!TTS_OK || (!force && !$('#tts').checked)) return;
+    var t = bare(text), now = Date.now();
+    /* the same word asked twice within a moment plays once */
+    if(!force && t === lastSpoken.text && now - lastSpoken.at < 1500) return;
+    lastSpoken = {text:t, at:now};
     try{
-      speechSynthesis.cancel();
-      var u = new SpeechSynthesisUtterance(text);
-      var name = $('#voice').value;
-      var v = voices.filter(function(x){ return x.name === name; })[0];
-      if(v){ u.voice = v; u.lang = v.lang; } else u.lang = 'en-US';
-      u.rate = parseFloat($('#rate').value) || 0.9;
-      speechSynthesis.speak(u);
+      if(speechSynthesis.speaking || speechSynthesis.pending) speechSynthesis.cancel();
+      say(t, true, ++speakSeq);
     }catch(e){}
   }
   function initVoices(){
-    if(!TTS_OK){ $('#ttsBox').hidden = true; $('#speakFlash').hidden = true; return; }
+    if(!TTS_OK){ if(!AUDIO_ON){ $('#ttsBox').hidden = true; $('#speakFlash').hidden = true; } return; }
     loadVoices();
     if(speechSynthesis.addEventListener) speechSynthesis.addEventListener('voiceschanged', loadVoices);
     else speechSynthesis.onvoiceschanged = loadVoices;
+    /* some browsers fill the voice list late and never announce it */
+    var tries = 0, timer = setInterval(function(){
+      tries++;
+      if(!voices.length) loadVoices();
+      if(voices.length || tries >= 10) clearInterval(timer);
+    }, 500);
   }
   $('#tts').addEventListener('change', save);
-  $('#rate').addEventListener('change', function(){ save(); speak('vocabulary', true); });
-  $('#voice').addEventListener('change', function(){ save(); speak('vocabulary', true); });
-  $('#speakFlash').addEventListener('click', function(){ if(session) speak(session.items[session.i].en, true); });
+  $('#rate').addEventListener('change', function(){ save(); speak('hello', true); });
+  $('#voice').addEventListener('change', function(){
+    voiceUser = true; save();
+    voiceNote((speechSynthesis.getVoices() || []).length);
+    speak('hello', true);
+  });
+  $('#speakFlash').addEventListener('click', function(){ if(session) playClip(session.items[session.i], 1, true); });
+  $('#clip2').addEventListener('click', function(){ if(session) playClip(session.items[session.i], 2, true); });
+  $('#clip3').addEventListener('click', function(){ if(session) playClip(session.items[session.i], 3, true); });
+
+  /* ---------- audio files: 番号-1 = word, 番号-2 = Japanese, 番号-3 = example ---------- */
+  var AUDIO_ON = !!(AUDIO && AUDIO.base);
+  var player = null, lastClip = {key:'', at:0}, clipSeq = 0;
+  function showClipMsg(msg){
+    var el = $('#clipMsg'); if(!el) return;
+    el.textContent = msg; el.hidden = !msg;
+  }
+  function padNum(n){
+    var s = String(n), w = (AUDIO && AUDIO.pad) || 0;
+    while(s.length < w) s = '0' + s;
+    return s;
+  }
+  function clipName(item, kind){ return padNum(item.n) + '-' + kind + '.' + ((AUDIO && AUDIO.ext) || 'mp3'); }
+  function playClip(item, kind, force){
+    if(!force && !$('#tts').checked) return;
+    if(!AUDIO_ON){ if(kind === 1) speak(item.en, force); return; }
+    var key = item.n + '-' + kind, now = Date.now();
+    /* the same clip asked twice within a moment plays once */
+    if(!force && key === lastClip.key && now - lastClip.at < 1500) return;
+    lastClip = {key:key, at:now};
+    var seq = ++clipSeq;
+    showClipMsg('');
+    function missing(){
+      if(seq !== clipSeq) return;
+      showClipMsg('音声ファイルを読み込めません: ' + clipName(item, kind));
+      if(kind === 1) speak(item.en, true);
+    }
+    try{
+      if(!player) player = new Audio();
+      if(TTS_OK) speechSynthesis.cancel();
+      player.pause();
+      player.onerror = missing;
+      player.src = AUDIO.base + clipName(item, kind);
+      var pr = player.play();
+      if(pr && pr.catch) pr.catch(function(e){
+        if(seq !== clipSeq || !e || e.name === 'AbortError') return;
+        if(e.name === 'NotAllowedError') showClipMsg('ブラウザに自動再生を止められました。「発音を聞く」を押してください。');
+        else missing();
+      });
+    }catch(e){ missing(); }
+  }
 
   /* ---------- Google Apps Script web apps (BOOKS) ---------- */
   var GKEY = 'tangocho:gas';
@@ -845,8 +1134,13 @@ var BOOKS = [
 
   /* ---------- boot ---------- */
   if(!restore()){ deck = SAMPLE; srcLabel = ''; isSample = true; }
+  srsLoad();
   refreshHome();
   initVoices();
+  if(AUDIO_ON){
+    $('#audioNote').hidden = false; $('#ttsEyebrow').textContent = '音声';
+    $('#clip2').hidden = false; $('#clip3').hidden = false;
+  }
   $('#gasShow').textContent = $('#gasSrc').textContent.replace(/^\s+|\s+$/g, '');
   if(books.length){
     $('#gasBox').hidden = false;
@@ -857,3 +1151,6 @@ var BOOKS = [
   }
 })();
 </script>
+
+</body>
+</html>
