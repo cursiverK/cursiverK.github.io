@@ -222,6 +222,12 @@ pre.code{margin:0; max-height:300px; overflow:auto; padding:12px; background:var
         <label class="check"><input id="shuffle" type="checkbox" checked><span>ランダムな順番で出す</span></label>
         <label class="check"><input id="looseAccent" type="checkbox"><span>入力テストでアクセント記号の違いを許す</span></label>
       </div>
+      <div class="range-row">
+        <label class="check"><input id="onlyLookup" type="checkbox"><span>辞書で調べた単語だけ出す</span></label>
+        <label class="field"><span>直近の日数（空欄で全期間）</span><input id="lookupDays" type="number" inputmode="numeric" min="1" placeholder="30"></label>
+        <button class="link" id="resetReviewed" type="button">復習済みの印を消す</button>
+      </div>
+      <p class="range-count" id="lookupNote"></p>
       <p class="range-count" id="rangeCount"></p>
     </div>
 
@@ -337,6 +343,7 @@ pre.code{margin:0; max-height:300px; overflow:auto; padding:12px; background:var
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg>
             発音を聞く
           </button>
+          <button class="btn" id="clip2" type="button" hidden>和訳を聞く</button>
           <button class="btn" id="clip3" type="button" hidden>例文を聞く</button>
         </div>
         <div class="actions">
@@ -392,13 +399,17 @@ pre.code{margin:0; max-height:300px; overflow:auto; padding:12px; background:var
 // 単語帳のスプレッドシートごとに、このコードをそのまま貼り付けてウェブアプリとしてデプロイします。
 // 書き換える場所はありません。
 
+// 辞書で調べた単語の記録を置くタブの名前（検索用スプレッドシートが自動で書き込みます）
+const HIST_SHEET = '調べた履歴';
+
 function doGet(e) {
   const p = (e && e.parameter) || {};
   try {
     if (p.action === 'sheets') {
-      return json_({ sheets: SpreadsheetApp.getActiveSpreadsheet().getSheets().map(s => s.getName()) });
+      return json_({ sheets: SpreadsheetApp.getActiveSpreadsheet().getSheets().map(s => s.getName()).filter(n => n !== HIST_SHEET) });
     }
     if (p.action === 'deck') return json_(deck_(p.sheet));
+    if (p.action === 'lookups') return json_(lookups_());
     return json_({ error: 'action が指定されていません' });
   } catch (err) {
     return json_({ error: String((err && err.message) || err) });
@@ -411,10 +422,10 @@ function json_(obj) {
 }
 
 // A〜C列だけを読みます（D列以降は読みません）。
-// sheet を省略すると、単語が入っている最初のシートを使います。
+// sheet を省略すると、単語が入っている最初のシートを使います（調べた履歴のタブは除きます）。
 function deck_(sheet) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
-  const sheets = sheet ? [ss.getSheetByName(sheet)] : ss.getSheets();
+  const sheets = sheet ? [ss.getSheetByName(sheet)] : ss.getSheets().filter(s => s.getName() !== HIST_SHEET);
   for (const sh of sheets) {
     if (!sh) throw new Error('シートが見つかりません: ' + sheet);
     const last = sh.getLastRow();
@@ -426,6 +437,26 @@ function deck_(sheet) {
   }
   return { sheet: sheet || '', rows: [] };
 }
+
+// 調べた履歴（A列=日時、B列=単語）を、単語ごとに「最後に調べた日時」と「調べた回数」にまとめて返します。
+// 履歴のタブがなければ、空のリストを返します。
+function lookups_() {
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(HIST_SHEET);
+  if (!sh || sh.getLastRow() < 1) return { words: [] };
+  const rows = sh.getRange(1, 1, sh.getLastRow(), 2).getValues();
+  const map = {};
+  rows.forEach(r => {
+    const w = String(r[1]).trim();
+    if (!w) return;
+    const t = r[0] instanceof Date ? r[0].getTime() : new Date(r[0]).getTime();
+    if (isNaN(t)) return;
+    const k = w.toLowerCase();
+    if (!map[k]) map[k] = { word: w, last: t, count: 0 };
+    map[k].count++;
+    if (t > map[k].last) map[k].last = t;
+  });
+  return { words: Object.keys(map).map(k => map[k]) };
+}
 </script>
 <script>
 /* ====================== 設定 ======================
@@ -435,7 +466,7 @@ function deck_(sheet) {
    貼り付け・ファイルの手動読み込みだけが使えます。
 ==================================================== */
 var BOOKS = [
-  { name: 'crown45', url: 'https://script.google.com/macros/s/AKfycbwdxc-Y7kR5XQC2CqBr4BmS6D-Ez3EVuuqalByGkFpIKKyXf7BnIKe5bQhA8xz16tqwVg/exec' },
+  { name: 'crown45', url: 'https://docs.google.com/spreadsheets/d/1-MsxYKreU79imsT5EzhHoa9jzoAHSltXRtN9HCmeY98/edit?gid=0#gid=0' },
 ];
 
 /* ====================== 音声ファイル ======================
@@ -446,7 +477,7 @@ var BOOKS = [
    ext:  ファイルの拡張子（mp3 など）。
    pad:  番号を何桁にそろえるか。0なら、そろえません。4なら 0012-1.mp3 のようになります。
 ==================================================== */
-var AUDIO = { base: 'crown45_audio/frbs-', ext: 'mp3', pad: 4 };
+var AUDIO = { base: 'audio/frbs-', ext: 'mp3', pad: 4 };
 
 (function(){
   var $ = function(s){ return document.querySelector(s); };
@@ -461,6 +492,10 @@ var AUDIO = { base: 'crown45_audio/frbs-', ext: 'mp3', pad: 4 };
   var wb = null, fileName = '';
   var session = null, lastMode = 'flash';
   var curStatus = '#status';
+  var lookups = {}, lookupsOk = null;   /* 辞書で調べた単語: 正規化した単語 -> {last, count} */
+  var RKEY = 'tangocho-fr:reviewed', reviewed = {};  /* 復習済みの印: 正規化した単語 -> 時刻 */
+  try{ reviewed = JSON.parse(localStorage.getItem(RKEY)) || {}; }catch(e){ reviewed = {}; }
+  function saveReviewed(){ try{ localStorage.setItem(RKEY, JSON.stringify(reviewed)); }catch(e){} }
 
   /* ---------- helpers ---------- */
   function esc(s){ return String(s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
@@ -475,7 +510,8 @@ var AUDIO = { base: 'crown45_audio/frbs-', ext: 'mp3', pad: 4 };
     try{
       localStorage.setItem(KEY, JSON.stringify({deck:deck, src:srcLabel, sample:isSample,
         settings:{from:$('#from').value, to:$('#to').value, shuffle:$('#shuffle').checked,
-          tts:$('#tts').checked, rate:$('#rate').value, voice:$('#voice').value, voiceUser:voiceUser, loose:$('#looseAccent').checked}}));
+          tts:$('#tts').checked, rate:$('#rate').value, voice:$('#voice').value, voiceUser:voiceUser, loose:$('#looseAccent').checked,
+          onlyLookup:$('#onlyLookup').checked, lookupDays:$('#lookupDays').value}}));
     }catch(e){}
   }
   function restore(){
@@ -489,6 +525,8 @@ var AUDIO = { base: 'crown45_audio/frbs-', ext: 'mp3', pad: 4 };
         $('#tts').checked = o.settings.tts !== false;
         if(o.settings.rate) $('#rate').value = o.settings.rate;
         $('#looseAccent').checked = !!o.settings.loose;
+        $('#onlyLookup').checked = !!o.settings.onlyLookup;
+        $('#lookupDays').value = o.settings.lookupDays || '';
         voiceUser = !!o.settings.voiceUser;
         savedVoice = voiceUser ? (o.settings.voice || '') : '';
       }
@@ -546,9 +584,32 @@ var AUDIO = { base: 'crown45_audio/frbs-', ext: 'mp3', pad: 4 };
   }
 
   /* ---------- home ---------- */
+  /* 調べた単語との照合: 完全一致、かっこを除いた形、冠詞(le/la/l'など)を除いた形の順に探す */
+  function lookupInfo(d){
+    var a = norm(d.en), b = norm(bare(d.en));
+    var c = b.replace(/^(le|la|les|un|une|des)\s+/, '').replace(/^l'/, '');
+    return lookups[a] || lookups[b] || lookups[c] || null;
+  }
+  /* 調べた単語として復習する対象か（日数の範囲内で、調べたあとにまだ復習していない） */
+  function lookupHit(d){
+    var info = lookupInfo(d); if(!info) return null;
+    var days = parseFloat($('#lookupDays').value);
+    if(!isNaN(days) && days > 0 && Date.now() - info.last > days * 86400000) return null;
+    if((reviewed[norm(d.en)] || 0) >= info.last) return null;
+    return info;
+  }
   function filtered(){
     var f = parseFloat($('#from').value), t = parseFloat($('#to').value);
-    return deck.filter(function(d){ return (isNaN(f) || d.n >= f) && (isNaN(t) || d.n <= t); });
+    var only = $('#onlyLookup').checked;
+    return deck.filter(function(d){
+      return (isNaN(f) || d.n >= f) && (isNaN(t) || d.n <= t) && (!only || lookupHit(d));
+    });
+  }
+  function lookupText(){
+    if(!books.length) return '調べた単語を使うには、Googleスプレッドシートとつなぐ設定が必要です。';
+    if(lookupsOk === false) return '調べた履歴を読み込めませんでした。Apps Scriptのコードを新しいものに置き換えて、新しいバージョンでデプロイし直してください。';
+    if(lookupsOk === true) return '調べた単語（まだ復習していないもの）: ' + deck.filter(lookupHit).length + '語';
+    return '';
   }
   function refreshHome(){
     $('#count').textContent = deck.length;
@@ -557,11 +618,15 @@ var AUDIO = { base: 'crown45_audio/frbs-', ext: 'mp3', pad: 4 };
     $('#from').placeholder = String(Math.min.apply(null, ns));
     $('#to').placeholder = String(Math.max.apply(null, ns));
     $('#rangeCount').textContent = 'この範囲: ' + filtered().length + '語';
+    $('#lookupNote').textContent = lookupText();
     $('#startMsg').textContent = '';
   }
   ['#from','#to'].forEach(function(s){ $(s).addEventListener('input', function(){ refreshHome(); save(); }); });
   $('#shuffle').addEventListener('change', save);
   $('#looseAccent').addEventListener('change', save);
+  $('#onlyLookup').addEventListener('change', function(){ refreshHome(); save(); });
+  $('#lookupDays').addEventListener('input', function(){ refreshHome(); save(); });
+  $('#resetReviewed').addEventListener('click', function(){ reviewed = {}; saveReviewed(); refreshHome(); });
 
   function show(view){
     ['home','session','result'].forEach(function(id){ $('#'+id).hidden = id !== view; });
@@ -627,16 +692,21 @@ var AUDIO = { base: 'crown45_audio/frbs-', ext: 'mp3', pad: 4 };
     return $('#shuffle').checked ? shuffled(items) : items;
   }
   function begin(mode, items){
-    if(!items.length){ $('#startMsg').textContent = 'この範囲には単語がありません。開始と終了の番号を見直してください。'; return; }
+    if(!items.length){
+      $('#startMsg').textContent = $('#onlyLookup').checked
+        ? '復習する「調べた単語」がありません。日数や番号の範囲を見直してください。'
+        : 'この範囲には単語がありません。開始と終了の番号を見直してください。';
+      return;
+    }
     lastMode = mode;
-    session = {mode:mode, items:items, i:0, res:new Array(items.length).fill(null), flipped:false, revealed:false, checked:false, hint:0};
+    session = {mode:mode, lookup:$('#onlyLookup').checked, items:items, i:0, res:new Array(items.length).fill(null), flipped:false, revealed:false, checked:false, hint:0};
     show('session');
     render();
   }
   $('#startFlash').addEventListener('click', function(){ begin('flash', buildItems()); });
   $('#startQuiz').addEventListener('click', function(){ begin('quiz', buildItems()); });
-  $('#quit').addEventListener('click', function(){ session = null; show('home'); });
-  $('#toHome').addEventListener('click', function(){ session = null; show('home'); });
+  $('#quit').addEventListener('click', function(){ session = null; refreshHome(); show('home'); });
+  $('#toHome').addEventListener('click', function(){ session = null; refreshHome(); show('home'); });
   $('#retryAll').addEventListener('click', function(){ begin(lastMode, buildItems()); });
   $('#retryMissed').addEventListener('click', function(){
     var s = session; if(!s) return;
@@ -714,7 +784,7 @@ var AUDIO = { base: 'crown45_audio/frbs-', ext: 'mp3', pad: 4 };
     if(!ok && userRaw) html += '<span class="yours">あなたの入力: ' + esc(userRaw) + '</span><button type="button" class="link" id="override">正解として数える</button>';
     var lk = '';
     if(TTS_OK || AUDIO_ON) lk += '<button type="button" class="link" id="speakAns">もう一度聞く</button>';
-    if(AUDIO_ON) lk += '<button type="button" class="link" id="clip3Ans">例文を聞く</button>';
+    if(AUDIO_ON) lk += '<button type="button" class="link" id="clip2Ans">和訳を聞く</button><button type="button" class="link" id="clip3Ans">例文を聞く</button>';
     if(lk) html += '<span class="links">' + lk + '</span>';
     fb.innerHTML = html;
     s.checked = true;
@@ -776,6 +846,10 @@ var AUDIO = { base: 'crown45_audio/frbs-', ext: 'mp3', pad: 4 };
   /* result */
   function finish(){
     var s = session;
+    if(s.lookup){
+      s.items.forEach(function(d, i){ if(s.res[i]) reviewed[norm(d.en)] = Date.now(); });
+      saveReviewed();
+    }
     $('#meterFill').style.width = '100%';
     var good = s.res.filter(Boolean).length, total = s.items.length;
     var missed = s.items.filter(function(_, i){ return !s.res[i]; });
@@ -878,6 +952,7 @@ var AUDIO = { base: 'crown45_audio/frbs-', ext: 'mp3', pad: 4 };
     speak('bonjour', true);
   });
   $('#speakFlash').addEventListener('click', function(){ if(session) playClip(session.items[session.i], 1, true); });
+  $('#clip2').addEventListener('click', function(){ if(session) playClip(session.items[session.i], 2, true); });
   $('#clip3').addEventListener('click', function(){ if(session) playClip(session.items[session.i], 3, true); });
 
   /* ---------- audio files: 番号-1 = word, 番号-2 = Japanese, 番号-3 = example ---------- */
@@ -941,6 +1016,13 @@ var AUDIO = { base: 'crown45_audio/frbs-', ext: 'mp3', pad: 4 };
     $('#gSheet').innerHTML = names.map(function(n){ return '<option>'+esc(n)+'</option>'; }).join('');
     if(want && names.indexOf(want) >= 0) $('#gSheet').value = want;
   }
+  function loadLookups(url){
+    return api(url, {action:'lookups'}).then(function(j){
+      lookups = {};
+      (j.words || []).forEach(function(w){ lookups[norm(w.word)] = {last:w.last, count:w.count}; });
+      lookupsOk = true;
+    }).catch(function(){ lookups = {}; lookupsOk = false; }).then(function(){ refreshHome(); });
+  }
   function loadGas(keepRange, wantSheet){
     curStatus = '#gStatus';
     setStatus('読み込み中…');
@@ -950,6 +1032,7 @@ var AUDIO = { base: 'crown45_audio/frbs-', ext: 'mp3', pad: 4 };
       if(sheet) $('#gSheet').value = sheet;
       if(applyRows(j.rows || [], b.name + ' / ' + sheet, keepRange)){
         try{ localStorage.setItem(GKEY, JSON.stringify({book:b.name, sheet:sheet})); }catch(e){}
+        loadLookups(b.url);
       }
     }).catch(function(e){ setStatus(FAIL + errText(e), 'err'); });
   }
@@ -998,7 +1081,7 @@ var AUDIO = { base: 'crown45_audio/frbs-', ext: 'mp3', pad: 4 };
   initVoices();
   if(AUDIO_ON){
     $('#audioNote').hidden = false; $('#ttsEyebrow').textContent = '音声';
-    $('#clip3').hidden = false;
+    $('#clip2').hidden = false; $('#clip3').hidden = false;
   }
   $('#gasShow').textContent = $('#gasSrc').textContent.replace(/^\s+|\s+$/g, '');
   if(books.length){
