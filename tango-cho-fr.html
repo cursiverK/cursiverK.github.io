@@ -187,6 +187,8 @@ pre.code{margin:0; max-height:300px; overflow:auto; padding:12px; background:var
 .accents{display:flex; flex-wrap:wrap; gap:6px}
 .chip{min-width:40px; min-height:40px; padding:0 10px; border:1px solid var(--line); background:var(--surface); border-radius:6px; cursor:pointer; font-family:var(--f-en); font-size:1.3rem; line-height:1}
 .chip:hover{border-color:var(--accent)}
+.mode:disabled{opacity:.45; cursor:default}
+.mode:disabled:hover{border-color:var(--line)}
 @media (prefers-reduced-motion: reduce){
   .flip .inner, .meter i{transition:none}
 }
@@ -222,12 +224,6 @@ pre.code{margin:0; max-height:300px; overflow:auto; padding:12px; background:var
         <label class="check"><input id="shuffle" type="checkbox" checked><span>ランダムな順番で出す</span></label>
         <label class="check"><input id="looseAccent" type="checkbox"><span>入力テストでアクセント記号の違いを許す</span></label>
       </div>
-      <div class="range-row">
-        <label class="check"><input id="onlyLookup" type="checkbox"><span>辞書で調べた単語だけ出す</span></label>
-        <label class="field"><span>直近の日数（空欄で全期間）</span><input id="lookupDays" type="number" inputmode="numeric" min="1" placeholder="30"></label>
-        <button class="link" id="resetReviewed" type="button">復習済みの印を消す</button>
-      </div>
-      <p class="range-count" id="lookupNote"></p>
       <p class="range-count" id="rangeCount"></p>
     </div>
 
@@ -265,6 +261,36 @@ pre.code{margin:0; max-height:300px; overflow:auto; padding:12px; background:var
         </button>
       </div>
       <p class="start-msg" id="startMsg" role="alert"></p>
+    </div>
+
+    <div class="range" id="reviewBox">
+      <p class="eyebrow">復習（忘却曲線）</p>
+      <p class="range-count" id="reviewInfo"></p>
+      <div class="modes">
+        <button class="mode" id="revFlash" type="button">
+          <span class="dir">FR → JA</span>
+          <b>フラッシュカードで復習</b>
+          <span id="revFlashN"></span>
+        </button>
+        <button class="mode" id="revQuiz" type="button">
+          <span class="dir">JA → FR</span>
+          <b>入力テストで復習</b>
+          <span id="revQuizN"></span>
+        </button>
+      </div>
+      <details class="loader" id="moveBox">
+        <summary>復習の記録を別の端末に移す</summary>
+        <div class="loader-body">
+          <p class="muted" style="font-size:.85rem">復習の記録は、この端末のブラウザに保存されます。iPhone と Mac で共有するときは、「書き出す」で出るテキストをコピーし、もう一方の端末の欄に貼り付けて「読み込む」を押します。</p>
+          <label class="sr" for="srsText">復習の記録</label>
+          <textarea id="srsText" spellcheck="false" placeholder="ここに記録のテキストが出ます。別の端末のテキストを貼り付けて、読み込むこともできます。"></textarea>
+          <div class="actions">
+            <button class="btn" id="srsExport" type="button">書き出す</button>
+            <button class="btn primary" id="srsImport" type="button">読み込む</button>
+          </div>
+          <p class="status" id="srsStatus" role="status"></p>
+        </div>
+      </details>
     </div>
 
     <details class="loader" id="loader">
@@ -399,17 +425,13 @@ pre.code{margin:0; max-height:300px; overflow:auto; padding:12px; background:var
 // 単語帳のスプレッドシートごとに、このコードをそのまま貼り付けてウェブアプリとしてデプロイします。
 // 書き換える場所はありません。
 
-// 辞書で調べた単語の記録を置くタブの名前（検索用スプレッドシートが自動で書き込みます）
-const HIST_SHEET = '調べた履歴';
-
 function doGet(e) {
   const p = (e && e.parameter) || {};
   try {
     if (p.action === 'sheets') {
-      return json_({ sheets: SpreadsheetApp.getActiveSpreadsheet().getSheets().map(s => s.getName()).filter(n => n !== HIST_SHEET) });
+      return json_({ sheets: SpreadsheetApp.getActiveSpreadsheet().getSheets().map(s => s.getName()) });
     }
     if (p.action === 'deck') return json_(deck_(p.sheet));
-    if (p.action === 'lookups') return json_(lookups_());
     return json_({ error: 'action が指定されていません' });
   } catch (err) {
     return json_({ error: String((err && err.message) || err) });
@@ -422,10 +444,10 @@ function json_(obj) {
 }
 
 // A〜C列だけを読みます（D列以降は読みません）。
-// sheet を省略すると、単語が入っている最初のシートを使います（調べた履歴のタブは除きます）。
+// sheet を省略すると、単語が入っている最初のシートを使います。
 function deck_(sheet) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
-  const sheets = sheet ? [ss.getSheetByName(sheet)] : ss.getSheets().filter(s => s.getName() !== HIST_SHEET);
+  const sheets = sheet ? [ss.getSheetByName(sheet)] : ss.getSheets();
   for (const sh of sheets) {
     if (!sh) throw new Error('シートが見つかりません: ' + sheet);
     const last = sh.getLastRow();
@@ -437,26 +459,6 @@ function deck_(sheet) {
   }
   return { sheet: sheet || '', rows: [] };
 }
-
-// 調べた履歴（A列=日時、B列=単語）を、単語ごとに「最後に調べた日時」と「調べた回数」にまとめて返します。
-// 履歴のタブがなければ、空のリストを返します。
-function lookups_() {
-  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(HIST_SHEET);
-  if (!sh || sh.getLastRow() < 1) return { words: [] };
-  const rows = sh.getRange(1, 1, sh.getLastRow(), 2).getValues();
-  const map = {};
-  rows.forEach(r => {
-    const w = String(r[1]).trim();
-    if (!w) return;
-    const t = r[0] instanceof Date ? r[0].getTime() : new Date(r[0]).getTime();
-    if (isNaN(t)) return;
-    const k = w.toLowerCase();
-    if (!map[k]) map[k] = { word: w, last: t, count: 0 };
-    map[k].count++;
-    if (t > map[k].last) map[k].last = t;
-  });
-  return { words: Object.keys(map).map(k => map[k]) };
-}
 </script>
 <script>
 /* ====================== 設定 ======================
@@ -466,7 +468,8 @@ function lookups_() {
    貼り付け・ファイルの手動読み込みだけが使えます。
 ==================================================== */
 var BOOKS = [
-  { name: 'crown45', url: 'https://script.google.com/macros/s/AKfycbxWOQjK7G3jEG19-oBmE9bOthWEmYIuVl0QNTwxXcxUbjPT4pfTmks9VLwgbOKsYENgbQ/exec' },
+  { name: 'crown45', url: 'https://script.google.com/macros/s/AKfycbxei0japZdcUTMiTm8ouJyA8B0jt33BveSdHSVXD3YbyZ8bnuzJtKO-NIs2hDJ9rwosbA/exec' },
+  { name: 'フランス語2', url: '' }
 ];
 
 /* ====================== 音声ファイル ======================
@@ -490,12 +493,8 @@ var AUDIO = { base: 'audio/frbs-', ext: 'mp3', pad: 4 };
 
   var deck = [], srcLabel = '', isSample = true;
   var wb = null, fileName = '';
-  var session = null, lastMode = 'flash';
+  var session = null, lastMode = 'flash', lastReview = false;
   var curStatus = '#status';
-  var lookups = {}, lookupsOk = null;   /* 辞書で調べた単語: 正規化した単語 -> {last, count} */
-  var RKEY = 'tangocho-fr:reviewed', reviewed = {};  /* 復習済みの印: 正規化した単語 -> 時刻 */
-  try{ reviewed = JSON.parse(localStorage.getItem(RKEY)) || {}; }catch(e){ reviewed = {}; }
-  function saveReviewed(){ try{ localStorage.setItem(RKEY, JSON.stringify(reviewed)); }catch(e){} }
 
   /* ---------- helpers ---------- */
   function esc(s){ return String(s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
@@ -510,8 +509,7 @@ var AUDIO = { base: 'audio/frbs-', ext: 'mp3', pad: 4 };
     try{
       localStorage.setItem(KEY, JSON.stringify({deck:deck, src:srcLabel, sample:isSample,
         settings:{from:$('#from').value, to:$('#to').value, shuffle:$('#shuffle').checked,
-          tts:$('#tts').checked, rate:$('#rate').value, voice:$('#voice').value, voiceUser:voiceUser, loose:$('#looseAccent').checked,
-          onlyLookup:$('#onlyLookup').checked, lookupDays:$('#lookupDays').value}}));
+          tts:$('#tts').checked, rate:$('#rate').value, voice:$('#voice').value, voiceUser:voiceUser, loose:$('#looseAccent').checked}}));
     }catch(e){}
   }
   function restore(){
@@ -525,8 +523,6 @@ var AUDIO = { base: 'audio/frbs-', ext: 'mp3', pad: 4 };
         $('#tts').checked = o.settings.tts !== false;
         if(o.settings.rate) $('#rate').value = o.settings.rate;
         $('#looseAccent').checked = !!o.settings.loose;
-        $('#onlyLookup').checked = !!o.settings.onlyLookup;
-        $('#lookupDays').value = o.settings.lookupDays || '';
         voiceUser = !!o.settings.voiceUser;
         savedVoice = voiceUser ? (o.settings.voice || '') : '';
       }
@@ -583,33 +579,66 @@ var AUDIO = { base: 'audio/frbs-', ext: 'mp3', pad: 4 };
     return true;
   }
 
+  /* ---------- spaced review (forgetting curve) ---------- */
+  /* After the n-th correct answer in a row, the next review comes after REVIEW_DAYS[n-1] days (the last value repeats). */
+  var REVIEW_DAYS = [1, 3, 7, 14, 30, 60, 120];
+  var SRS_KEY = 'tangocho-fr:srs';
+  var srs = {};   /* "deck label|number|direction" -> [stage, due (ms), last answered (ms), word]; direction fj = FR to JA, jf = JA to FR */
+  function srsLoad(){ try{ srs = JSON.parse(localStorage.getItem(SRS_KEY)) || {}; }catch(e){ srs = {}; } }
+  function srsSave(){ try{ localStorage.setItem(SRS_KEY, JSON.stringify(srs)); }catch(e){} }
+  function dayStart(ms, plusDays){ var d = new Date(ms); return new Date(d.getFullYear(), d.getMonth(), d.getDate() + (plusDays || 0)).getTime(); }
+  function srsKey(item, dir){ return srcLabel + '|' + item.n + '|' + dir; }
+  function srsGet(item, dir){ var r = srs[srsKey(item, dir)]; return r && r[3] === item.en ? r : null; }
+  function srsDue(item, dir, now){ var r = srsGet(item, dir); return !!r && r[1] <= now; }
+  function srsRecord(item, dir, ok){
+    var key = srsKey(item, dir), now = Date.now(), r = srsGet(item, dir);
+    var prev = r ? r.slice() : null;
+    if(!ok){
+      srs[key] = [0, now, now, item.en];
+    }else if(!r){
+      srs[key] = [1, dayStart(now, REVIEW_DAYS[0]), now, item.en];
+    }else if(r[1] <= now){
+      var st = r[0] + 1;
+      srs[key] = [st, dayStart(now, REVIEW_DAYS[Math.min(st, REVIEW_DAYS.length) - 1]), now, item.en];
+    }else{
+      r[2] = now;   /* answered before it was due: the schedule stays */
+    }
+    srsSave();
+    return {key:key, prev:prev};
+  }
+  function srsUndo(rec){
+    if(!rec) return;
+    if(rec.prev) srs[rec.key] = rec.prev; else delete srs[rec.key];
+    srsSave();
+  }
+  function srsNextText(item, dir){
+    var r = srsGet(item, dir); if(!r) return '';
+    var days = Math.round((dayStart(r[1]) - dayStart(Date.now())) / 86400000);
+    if(r[0] === 0 || days <= 0) return '次の復習: 今日、もう一度';
+    return '次の復習: ' + (days === 1 ? '明日' : days + '日後');
+  }
+  function dueItems(dir){
+    var now = Date.now();
+    return filtered().filter(function(d){ return srsDue(d, dir, now); })
+      .sort(function(a, b){ return srsGet(a, dir)[1] - srsGet(b, dir)[1]; });
+  }
+  function srsMerge(inc){
+    var n = 0;
+    Object.keys(inc || {}).forEach(function(k){
+      var r = inc[k];
+      if(k === '__proto__' || !Array.isArray(r) || r.length < 4) return;
+      if(typeof r[0] !== 'number' || typeof r[1] !== 'number' || typeof r[2] !== 'number') return;
+      var cur = srs[k];
+      if(!cur || r[2] > cur[2]){ srs[k] = [r[0], r[1], r[2], String(r[3])]; n++; }
+    });
+    if(n) srsSave();
+    return n;
+  }
+
   /* ---------- home ---------- */
-  /* 調べた単語との照合: 完全一致、かっこを除いた形、冠詞(le/la/l'など)を除いた形の順に探す */
-  function lookupInfo(d){
-    var a = norm(d.en), b = norm(bare(d.en));
-    var c = b.replace(/^(le|la|les|un|une|des)\s+/, '').replace(/^l'/, '');
-    return lookups[a] || lookups[b] || lookups[c] || null;
-  }
-  /* 調べた単語として復習する対象か（日数の範囲内で、調べたあとにまだ復習していない） */
-  function lookupHit(d){
-    var info = lookupInfo(d); if(!info) return null;
-    var days = parseFloat($('#lookupDays').value);
-    if(!isNaN(days) && days > 0 && Date.now() - info.last > days * 86400000) return null;
-    if((reviewed[norm(d.en)] || 0) >= info.last) return null;
-    return info;
-  }
   function filtered(){
     var f = parseFloat($('#from').value), t = parseFloat($('#to').value);
-    var only = $('#onlyLookup').checked;
-    return deck.filter(function(d){
-      return (isNaN(f) || d.n >= f) && (isNaN(t) || d.n <= t) && (!only || lookupHit(d));
-    });
-  }
-  function lookupText(){
-    if(!books.length) return '調べた単語を使うには、Googleスプレッドシートとつなぐ設定が必要です。';
-    if(lookupsOk === false) return '調べた履歴を読み込めませんでした。Apps Scriptのコードを新しいものに置き換えて、新しいバージョンでデプロイし直してください。';
-    if(lookupsOk === true) return '調べた単語（まだ復習していないもの）: ' + deck.filter(lookupHit).length + '語';
-    return '';
+    return deck.filter(function(d){ return (isNaN(f) || d.n >= f) && (isNaN(t) || d.n <= t); });
   }
   function refreshHome(){
     $('#count').textContent = deck.length;
@@ -618,15 +647,12 @@ var AUDIO = { base: 'audio/frbs-', ext: 'mp3', pad: 4 };
     $('#from').placeholder = String(Math.min.apply(null, ns));
     $('#to').placeholder = String(Math.max.apply(null, ns));
     $('#rangeCount').textContent = 'この範囲: ' + filtered().length + '語';
-    $('#lookupNote').textContent = lookupText();
     $('#startMsg').textContent = '';
+    refreshReview();
   }
   ['#from','#to'].forEach(function(s){ $(s).addEventListener('input', function(){ refreshHome(); save(); }); });
   $('#shuffle').addEventListener('change', save);
   $('#looseAccent').addEventListener('change', save);
-  $('#onlyLookup').addEventListener('change', function(){ refreshHome(); save(); });
-  $('#lookupDays').addEventListener('input', function(){ refreshHome(); save(); });
-  $('#resetReviewed').addEventListener('click', function(){ reviewed = {}; saveReviewed(); refreshHome(); });
 
   function show(view){
     ['home','session','result'].forEach(function(id){ $('#'+id).hidden = id !== view; });
@@ -691,32 +717,66 @@ var AUDIO = { base: 'audio/frbs-', ext: 'mp3', pad: 4 };
     var items = filtered();
     return $('#shuffle').checked ? shuffled(items) : items;
   }
-  function begin(mode, items){
-    if(!items.length){
-      $('#startMsg').textContent = $('#onlyLookup').checked
-        ? '復習する「調べた単語」がありません。日数や番号の範囲を見直してください。'
-        : 'この範囲には単語がありません。開始と終了の番号を見直してください。';
-      return;
-    }
-    lastMode = mode;
-    session = {mode:mode, lookup:$('#onlyLookup').checked, items:items, i:0, res:new Array(items.length).fill(null), flipped:false, revealed:false, checked:false, hint:0};
+  function begin(mode, items, review){
+    if(!items.length){ $('#startMsg').textContent = 'この範囲には単語がありません。開始と終了の番号を見直してください。'; return; }
+    lastMode = mode; lastReview = !!review;
+    session = {mode:mode, items:items, i:0, res:new Array(items.length).fill(null), flipped:false, revealed:false, checked:false, hint:0, review:!!review};
     show('session');
     render();
   }
   $('#startFlash').addEventListener('click', function(){ begin('flash', buildItems()); });
   $('#startQuiz').addEventListener('click', function(){ begin('quiz', buildItems()); });
-  $('#quit').addEventListener('click', function(){ session = null; refreshHome(); show('home'); });
-  $('#toHome').addEventListener('click', function(){ session = null; refreshHome(); show('home'); });
-  $('#retryAll').addEventListener('click', function(){ begin(lastMode, buildItems()); });
+  $('#quit').addEventListener('click', function(){ session = null; show('home'); refreshHome(); });
+  $('#toHome').addEventListener('click', function(){ session = null; show('home'); refreshHome(); });
+  $('#retryAll').addEventListener('click', function(){ if(lastReview) beginReview(lastMode); else begin(lastMode, buildItems()); });
   $('#retryMissed').addEventListener('click', function(){
     var s = session; if(!s) return;
-    begin(s.mode, s.items.filter(function(_, i){ return !s.res[i]; }));
+    begin(s.mode, s.items.filter(function(_, i){ return !s.res[i]; }), s.review);
+  });
+
+  /* review buttons and the record transfer box */
+  var REVIEW_MAX = 30;   /* words per review session; the rest stay due */
+  function refreshReview(){
+    var nf = dueItems('fj').length, nj = dueItems('jf').length;
+    var doneF = deck.filter(function(d){ return srsGet(d, 'fj'); }).length;
+    var doneJ = deck.filter(function(d){ return srsGet(d, 'jf'); }).length;
+    $('#revFlashN').textContent = nf ? nf + '語が復習の時期です' : '今日の復習はありません';
+    $('#revQuizN').textContent = nj ? nj + '語が復習の時期です' : '今日の復習はありません';
+    $('#revFlash').disabled = !nf; $('#revQuiz').disabled = !nj;
+    $('#reviewInfo').textContent = '記録のある単語: フランス語→日本語 ' + doneF + '語、日本語→フランス語 ' + doneJ + '語。正解するたびに、復習の間隔が 1・3・7・14・30・60・120日と延びます。間違えた単語は、すぐに復習の対象に戻ります。';
+  }
+  function beginReview(mode){
+    var items = dueItems(mode === 'flash' ? 'fj' : 'jf').slice(0, REVIEW_MAX);
+    if($('#shuffle').checked) items = shuffled(items);
+    if(!items.length){ session = null; show('home'); refreshHome(); $('#startMsg').textContent = '復習する単語は、もうありません。'; return; }
+    begin(mode, items, true);
+  }
+  $('#revFlash').addEventListener('click', function(){ beginReview('flash'); });
+  $('#revQuiz').addEventListener('click', function(){ beginReview('quiz'); });
+  $('#srsExport').addEventListener('click', function(){
+    var box = $('#srsText'), st = $('#srsStatus');
+    box.value = JSON.stringify(srs);
+    var n = Object.keys(srs).length;
+    function fallback(){ box.focus(); box.select(); st.className = 'status'; st.textContent = n + '件を書き出しました。テキストを選択したので、コピーしてください。'; }
+    if(navigator.clipboard && navigator.clipboard.writeText){
+      navigator.clipboard.writeText(box.value).then(function(){ st.className = 'status ok'; st.textContent = n + '件を書き出して、コピーしました。'; }, fallback);
+    }else fallback();
+  });
+  $('#srsImport').addEventListener('click', function(){
+    var st = $('#srsStatus'), inc;
+    try{ inc = JSON.parse($('#srsText').value); }catch(e){ inc = null; }
+    if(!inc || typeof inc !== 'object' || Array.isArray(inc)){
+      st.className = 'status err'; st.textContent = '記録のテキストを読み取れません。「書き出す」で出たテキストを、そのまま貼り付けてください。'; return;
+    }
+    var n = srsMerge(inc);
+    refreshHome();
+    st.className = 'status ok'; st.textContent = n + '件を読み込みました（新しい記録だけが反映されます）。';
   });
 
   function render(){
     var s = session, it = s.items[s.i];
     showClipMsg('');
-    $('#progText').textContent = (s.i + 1) + ' / ' + s.items.length;
+    $('#progText').textContent = (s.review ? '復習 ' : '') + (s.i + 1) + ' / ' + s.items.length;
     $('#meterFill').style.width = (s.i / s.items.length * 100) + '%';
     if(s.mode === 'flash'){
       $('#quiz').hidden = true; $('#flash').hidden = false;
@@ -758,7 +818,7 @@ var AUDIO = { base: 'audio/frbs-', ext: 'mp3', pad: 4 };
     $('#flipper').classList.toggle('flipped', s.flipped);
     if(s.flipped){ s.revealed = true; $('#reveal').hidden = true; $('#judge').hidden = false; }
   }
-  function mark(ok){ var s = session; if(!s || !s.revealed) return; s.res[s.i] = ok; next(); }
+  function mark(ok){ var s = session; if(!s || !s.revealed) return; s.res[s.i] = ok; srsRecord(s.items[s.i], 'fj', ok); next(); }
   $('#flipper').addEventListener('click', function(){ flip(); });
   $('#flipper').addEventListener('keydown', function(e){ if(e.key === 'Enter' || e.key === ' '){ e.preventDefault(); flip(); } });
   $('#reveal').addEventListener('click', function(){ flip(true); });
@@ -781,6 +841,8 @@ var AUDIO = { base: 'audio/frbs-', ext: 'mp3', pad: 4 };
     fb.className = 'fb ' + (ok ? 'ok' : 'ng');
     var html = '<strong class="' + (ok ? 'ok' : 'ng') + '">' + (ok ? '正解' : '不正解') + '</strong><span class="ans-word">' + esc(it.en) + '</span>';
     if(note) html += '<span class="yours">' + esc(note) + '</span>';
+    var nx = srsNextText(it, 'jf');
+    if(nx) html += '<span class="yours">' + esc(nx) + '</span>';
     if(!ok && userRaw) html += '<span class="yours">あなたの入力: ' + esc(userRaw) + '</span><button type="button" class="link" id="override">正解として数える</button>';
     var lk = '';
     if(TTS_OK || AUDIO_ON) lk += '<button type="button" class="link" id="speakAns">もう一度聞く</button>';
@@ -796,7 +858,11 @@ var AUDIO = { base: 'audio/frbs-', ext: 'mp3', pad: 4 };
   }
   $('#fb').addEventListener('click', function(e){
     if(!session) return;
-    if(e.target.id === 'override'){ session.res[session.i] = true; showFeedback(true, '', true); }
+    if(e.target.id === 'override'){
+      var os = session, oit = os.items[os.i];
+      srsUndo(os.rec); os.rec = srsRecord(oit, 'jf', !os.hint);
+      os.res[os.i] = true; showFeedback(true, '', true);
+    }
     else if(e.target.id === 'speakAns'){ playClip(session.items[session.i], 1, true); }
     else if(e.target.id === 'clip2Ans'){ playClip(session.items[session.i], 2, true); }
     else if(e.target.id === 'clip3Ans'){ playClip(session.items[session.i], 3, true); }
@@ -811,11 +877,13 @@ var AUDIO = { base: 'audio/frbs-', ext: 'mp3', pad: 4 };
     var ok = f(raw) === f(en) || f(raw) === f(bare(en));
     var accentOnly = !ok && (fold(raw) === fold(en) || fold(raw) === fold(bare(en)));
     s.res[s.i] = ok;
-    showFeedback(ok, raw.trim(), false, accentOnly ? 'アクセント記号が違います。' : '');
+    s.rec = srsRecord(s.items[s.i], 'jf', ok && !s.hint);
+    showFeedback(ok, raw.trim(), false, accentOnly ? 'アクセント記号が違います。' : (ok && s.hint ? 'ヒントを使ったので、復習の記録では不正解として扱います。' : ''));
   });
   $('#skipBtn').addEventListener('click', function(){
     var s = session; if(!s || s.checked) return;
     s.res[s.i] = false;
+    s.rec = srsRecord(s.items[s.i], 'jf', false);
     showFeedback(false, '');
   });
   $('#hintBtn').addEventListener('click', function(){
@@ -846,14 +914,10 @@ var AUDIO = { base: 'audio/frbs-', ext: 'mp3', pad: 4 };
   /* result */
   function finish(){
     var s = session;
-    if(s.lookup){
-      s.items.forEach(function(d, i){ if(s.res[i]) reviewed[norm(d.en)] = Date.now(); });
-      saveReviewed();
-    }
     $('#meterFill').style.width = '100%';
     var good = s.res.filter(Boolean).length, total = s.items.length;
     var missed = s.items.filter(function(_, i){ return !s.res[i]; });
-    $('#rMode').textContent = s.mode === 'flash' ? 'フラッシュカード　フランス語 → 日本語' : '入力テスト　日本語 → フランス語';
+    $('#rMode').textContent = (s.review ? '復習　' : '') + (s.mode === 'flash' ? 'フラッシュカード　フランス語 → 日本語' : '入力テスト　日本語 → フランス語');
     $('#rScore').textContent = good;
     $('#rTotal').textContent = total;
     $('#rMsg').textContent = missed.length ? (s.mode === 'flash' ? '覚えた単語が ' + good + ' 語、もう一度見る単語が ' + missed.length + ' 語です。' : missed.length + ' 語を間違えました。') : '全部できました。';
@@ -1016,13 +1080,6 @@ var AUDIO = { base: 'audio/frbs-', ext: 'mp3', pad: 4 };
     $('#gSheet').innerHTML = names.map(function(n){ return '<option>'+esc(n)+'</option>'; }).join('');
     if(want && names.indexOf(want) >= 0) $('#gSheet').value = want;
   }
-  function loadLookups(url){
-    return api(url, {action:'lookups'}).then(function(j){
-      lookups = {};
-      (j.words || []).forEach(function(w){ lookups[norm(w.word)] = {last:w.last, count:w.count}; });
-      lookupsOk = true;
-    }).catch(function(){ lookups = {}; lookupsOk = false; }).then(function(){ refreshHome(); });
-  }
   function loadGas(keepRange, wantSheet){
     curStatus = '#gStatus';
     setStatus('読み込み中…');
@@ -1032,7 +1089,6 @@ var AUDIO = { base: 'audio/frbs-', ext: 'mp3', pad: 4 };
       if(sheet) $('#gSheet').value = sheet;
       if(applyRows(j.rows || [], b.name + ' / ' + sheet, keepRange)){
         try{ localStorage.setItem(GKEY, JSON.stringify({book:b.name, sheet:sheet})); }catch(e){}
-        loadLookups(b.url);
       }
     }).catch(function(e){ setStatus(FAIL + errText(e), 'err'); });
   }
@@ -1077,6 +1133,7 @@ var AUDIO = { base: 'audio/frbs-', ext: 'mp3', pad: 4 };
 
   /* ---------- boot ---------- */
   if(!restore()){ deck = SAMPLE; srcLabel = ''; isSample = true; }
+  srsLoad();
   refreshHome();
   initVoices();
   if(AUDIO_ON){
