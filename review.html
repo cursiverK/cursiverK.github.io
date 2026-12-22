@@ -38,6 +38,11 @@ header p{margin:0;color:var(--mute);font-size:13px}
 .row input{flex:1 1 140px;min-width:0;padding:9px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:inherit}
 .row input.title{flex:3 1 240px}
 .row input:focus,.row select:focus{outline:2px solid var(--accent);outline-offset:0}
+.rr select{flex:0 0 190px;padding:7px 8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:inherit}
+#fRows{margin-top:8px;max-height:300px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:2px 10px}
+.rr{display:flex;gap:8px;align-items:center;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--line)}
+.rr:last-child{border-bottom:none}
+.rr span{word-break:break-word}
 .row select{flex:1 1 160px;min-width:0;padding:9px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:inherit}
 .row select:disabled{opacity:.45}
 .acc{font-weight:600}
@@ -57,15 +62,13 @@ button:hover{filter:brightness(.97)}
 <input id="fDate" type="date" aria-label="学習日">
 </div>
 <p class="hint" id="fHint" hidden></p>
-<div class="row" id="fWrongRow" style="margin-top:8px" hidden>
-<input id="fWrong" placeholder="不正解だった番号 (例: 53,55) ※入れると残りは正解で記録">
-</div>
+<div id="fRows" hidden></div>
 <div class="row" style="margin-top:8px">
 <select id="fKind" aria-label="種類"><option value="g">問題(正誤を記録する)</option><option value="n">ページ・範囲(正誤なし)</option></select>
-<select id="fResult" aria-label="今日の結果"><option value="">今日の結果: 未記録</option><option value="ok">今日の結果: 正解 ○</option><option value="ng">今日の結果: 不正解 ×</option></select>
+<select id="fResult" aria-label="今日の結果"><option value="">今日の結果: 未記録</option><option value="good">今日の結果: 正解</option><option value="soso">今日の結果: 迷ったが正解</option><option value="near">今日の結果: 惜しい不正解</option><option value="bad">今日の結果: 不正解</option></select>
 <button class="primary" type="submit">追加</button>
 </div>
-<p class="hint">学習日を過去にすれば、あとから記録しても大丈夫です。</p>
+<p class="hint">学習日を過去にすれば、あとから記録しても大丈夫です。問題で「正解」を選ぶと、その問題は復習の対象から外れます。</p>
 </form>
 
 <style>
@@ -127,8 +130,9 @@ function remove(id){delete items[id];saveLocal();if(db){db.doc(base+'/'+id).dele
 
 function addItem(title,subject,date,graded,initial){
   const id='i'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
-  const log=(graded&&initial)?[{d:date,r:'init',c:initial==='ok'}]:[];
-  save({id,title,subject,graded:!!graded,created:date,last:date,stage:0,due:addDays(date,INTERVALS[0]),mastered:false,log});
+  const log=(graded&&initial)?[{d:date,r:'init-'+initial,c:(initial==='good'||initial==='soso')}]:[];
+  const exempt=!!graded&&initial==='good';
+  save({id,title,subject,graded:!!graded,exempt,created:date,last:date,stage:0,due:exempt?null:addDays(date,INTERVALS[0]),mastered:exempt,log});
 }
 function acc(it){
   const g=it.log.filter(l=>typeof l.c==='boolean');
@@ -187,7 +191,7 @@ function renderAll(v){
   let ok=0,n=0;l.forEach(i=>{const a=acc(i);if(a){ok+=a.ok;n+=a.n}});
   if(n)v.append(h('p',{class:'stat'},'問題の通算正答率: '+Math.round(ok/n*100)+'% ('+ok+'/'+n+')'));
   l.forEach(i=>{
-    const st=i.mastered?'定着済み':'次回 '+fmt(i.due);const a=acc(i);
+    const st=i.exempt?'復習なし(完全正解)':i.mastered?'定着済み':'次回 '+fmt(i.due);const a=acc(i);
     v.append(h('div',{class:'line'},
       h('div',null,h('div',{class:'t'},i.title),h('div',{class:'meta'},i.subject?h('span',{class:'chip'},i.subject):null,i.graded?'問題':'ページ','学習日 '+fmt(i.created),st,a?accSpan(a):null)),
       h('button',{class:'del'+(armed===i.id?' armed':''),'data-act':'del','data-id':i.id},armed===i.id?'本当に削除':'削除')));
@@ -244,31 +248,42 @@ function expand(t,graded){
   const pre=t.slice(0,last.index),suf=t.slice(last.index+last[0].length);
   return nums.map(n=>({title:(pre+n+suf).trim(),n}));
 }
-function parseNums(str){
-  const s=(str||'').replace(new RegExp('\\s*(['+DASH+'])\\s*','g'),'$1').replace(/\s+/g,',');
-  return new Set(specToNums(s)||[]);
+const RES=[['','未記録'],['good','正解'],['soso','迷ったが正解'],['near','惜しい不正解'],['bad','不正解']];
+const fTitle=document.getElementById('fTitle'),fHint=document.getElementById('fHint'),fRows=document.getElementById('fRows');
+let rowVals={};
+function rowSel(val,onchange){
+  const sel=document.createElement('select');
+  RES.forEach(([v,l])=>{const o=document.createElement('option');o.value=v;o.textContent=l;sel.append(o)});
+  sel.value=val;sel.addEventListener('change',onchange);return sel;
 }
-const fTitle=document.getElementById('fTitle'),fHint=document.getElementById('fHint'),fWrongRow=document.getElementById('fWrongRow'),fWrong=document.getElementById('fWrong');
 function updHint(){
   const list=expand(fTitle.value.trim(),fKind.value==='g');
+  fRows.replaceChildren();
   if(list.length>1){
-    fHint.hidden=false;fWrongRow.hidden=false;
-    const ts=list.map(x=>x.title);fHint.textContent=list.length+'件に分けて追加します: '+(ts.length<=6?ts.join('、'):ts.slice(0,3).join('、')+' … '+ts[ts.length-1]);
-  }else{fHint.hidden=true;fWrongRow.hidden=true;fWrong.value=''}
+    fHint.hidden=false;fRows.hidden=false;
+    fHint.textContent=list.length+'件に分けて追加します。1問ずつ結果を選べます(下の「今日の結果」を変えると全件が揃います)。';
+    list.forEach(x=>{
+      const v=(x.title in rowVals)?rowVals[x.title]:fResult.value;rowVals[x.title]=v;
+      fRows.append(h('label',{class:'rr'},h('span',null,x.title),rowSel(v,e=>{rowVals[x.title]=e.target.value})));
+    });
+  }else{fHint.hidden=true;fRows.hidden=true}
 }
 fTitle.addEventListener('input',updHint);
 fKind.addEventListener('change',updHint);
+fResult.addEventListener('change',()=>{
+  fRows.querySelectorAll('label').forEach(l=>{l.querySelector('select').value=fResult.value;rowVals[l.firstChild.textContent]=fResult.value});
+});
 document.getElementById('addForm').addEventListener('submit',e=>{
   e.preventDefault();
   const t=fTitle.value.trim();if(!t)return;
   const graded=fKind.value==='g',subject=document.getElementById('fSubject').value.trim(),date=fDate.value||today();
-  const list=expand(t,graded),wrong=parseNums(fWrong.value),hasWrong=wrong.size>0&&list.length>1;
-  list.forEach(x=>{
+  const list=expand(t,graded),sels=[...fRows.querySelectorAll('select')];
+  list.forEach((x,i)=>{
     let res=graded?fResult.value:'';
-    if(hasWrong&&x.n!=null)res=wrong.has(x.n)?'ng':'ok';
+    if(graded&&list.length>1&&sels.length===list.length)res=sels[i].value;
     addItem(x.title,subject,date,graded,res);
   });
-  fResult.value='';fWrong.value='';fTitle.value='';updHint();fTitle.focus();
+  rowVals={};fResult.value='';fTitle.value='';updHint();fTitle.focus();
   tab='plan';render();
 });
 
